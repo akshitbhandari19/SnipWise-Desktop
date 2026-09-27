@@ -1,0 +1,693 @@
+# Snipwise — Project Brief & Architecture
+
+> **Purpose of this file:** a single source of truth for humans *and* AI coding agents.
+> A new agent with no prior context should read this and know what we are building, what
+> we are deliberately not building, and why every load-bearing decision was made.
+> If a decision here has a stated rationale, do not "improve" it without reading the rationale.
+
+- **Status:** v0.1.0 · pre-launch · architecture approved, implementation not started
+- **Last updated:** 2026-09-27
+- **Owner:** Snipwise
+- **License:** MIT
+
+---
+
+## 1. The Vision
+
+### 1.1 In my own words
+
+> I want to build an application for Windows and Mac users, for laptops, that catches their
+> snips and helps them store, categorize, customize, convert, and make folders out of them.
+> It should work exactly how the built-in Windows clipboard works — the `Win+V` experience.
+> I want the whole backend in Go. The frontend in TypeScript. It has to be a syncable system,
+> and I'm planning to store the snips in the user's own Google Drive, but I'm open to other
+> clouds, free and paid. And I want to plan the whole thing as a SaaS — something that gives
+> me sales, and that is technically so good it can't be ignored.
+>
+> *First focus: the Go backend. The frontend maps later, once I know exactly what I want.*
+
+### 1.2 What Snipwise is
+
+A **local-first clipboard manager** for Windows and macOS.
+
+It silently watches the clipboard, auto-classifies what you copy, stores it on your machine,
+and gives you a `Win+V`-equivalent popup plus a searchable dashboard to organize, search,
+and **convert** what you've copied.
+
+- **Catches** everything you copy — text, code, links, colors, images, file lists
+- **Categorizes** automatically — 5 snip types, detected from real clipboard MIME types
+- **Stores** locally, always, with no account required
+- **Organizes** into folders, with pinning, favorites, search, and filters
+- **Customizes** — per-type accent colors, themes, global hotkey rebinding
+- **Converts** — 31 built-in converters (case, encoding, JSON↔YAML, JSON↔CSV, MD↔HTML,
+  QR codes, color space conversion, image export)
+- **Syncs** across devices, end-to-end encrypted, into storage *you* own
+
+### 1.3 The problem it solves
+
+People copy things and lose them. The `Win+V` clipboard history is capped at 25 items,
+isn't searchable, can't be organized, can't be transformed, and vanishes when you
+reboot. Existing clipboard managers either dump everything into one flat list, or upload
+your clipboard to a server you don't control.
+
+Clipboard contents are also unusually sensitive: passwords, API keys, internal URLs,
+customer data. A clipboard manager has an outsized trust problem. Snipwise's answer is
+**radical local-first + provable E2EE** — so trustworthy that it can be the default
+rather than a setting.
+
+### 1.4 Non-negotiables
+
+These are decisions, not preferences. Do not revisit without explicit discussion.
+
+| # | Constraint | Why |
+|---|---|---|
+| 1 | **Backend is Go** | One codebase for the desktop agent and the cloud services. The op format and domain model literally cannot drift. |
+| 2 | **Frontend is TypeScript** | React for the agent's embedded UI; Next.js for the cloud console. |
+| 3 | **Windows and macOS are both first-class** | Not Windows-first-with-mac-support. `Win+V` / `Cmd+Shift+V` parity on both. |
+| 4 | **Must feel exactly like `Win+V`** | Hotkey → visible in <100ms. The habit *is* the product. |
+| 5 | **Works fully offline** | Every feature except sync. No network call on the hotkey path, ever. |
+| 6 | **E2EE is mandatory for all cloud sync** | Clipboard data contains credentials. Trust is the product. |
+| 7 | **The agent has a UI** | An embedded webview hosted by the Go agent — not a separate process, not a browser tab. |
+| 8 | **The server never sees clipboard content** | Control plane only. See §4.2. |
+
+### 1.5 Explicit anti-goals
+
+State these clearly so nobody drifts into them.
+
+- ❌ **Not a note-taking app.** Clipboard history, with folders — not documents, notes, or a wiki.
+- ❌ **Not an automation tool** (v1). Recipe chains and scripting are phase 6+.
+- ❌ **Not a team collaboration suite** until phase 7. Teams are a revenue tier, not the product.
+- ❌ **Not a browser extension or web app.** A web page cannot watch a clipboard.
+- ❌ **Not multi-user real-time collaborative editing.** Sync is device-to-device convergence.
+- ❌ **Never a hosted-auth dependency.** We own auth.
+- ❌ **Never a data proxy.** Ops do not flow through our servers.
+
+### 1.6 Success criteria
+
+| Phase | Metric |
+|---|---|
+| 1 | `Win+V` → popup visible in <100ms on Windows, fully offline |
+| 3 | Two devices converge; a device offline 30 days syncs correctly; killing the server breaks nothing |
+| 5 | A paying customer completes the full purchase → sync flow unaided |
+| 6 | Full-text + semantic search across 50k snips in <100ms, entirely local |
+| — | North star: **users who have rebound `Win+V` to Snipwise and never think about it again** |
+
+---
+
+## 2. Product Scope
+
+### 2.1 Feature set
+
+| Area | v1 (phase 1–2) | Later |
+|---|---|---|
+| Capture | text, code, link, color, image; auto-detect; 600ms→event-driven | file lists, rich text fidelity |
+| Popup | `Win+V` / `Cmd+Shift+V`; type-to-filter; `↑↓` + `Enter`; category tabs; quick actions | customizable action rows, preview pane |
+| Dashboard | masonry grid, folders, pin, favorite, search, type filters | smart folders, tagging, bulk actions |
+| Convert | all 31 converters, grouped by category | user-defined converters |
+| Security | `Sensitive` guard (never store passwords from 1Password/Bitwarden) | on-device redaction rules |
+| Settings | hotkey rebind, theme, notifications, storage usage, privacy | — |
+| Sync | — | E2EE, multi-device, Drive/WebDAV/S3 |
+| AI | — | summarize, translate, extract structured data, explain-error, snippet→code |
+
+### 2.2 Snip types
+
+`text` · `code` · `link` · `color` · `image`
+
+Each gets a distinct accent color, used on badges, card rails, and filter chips. Color
+*means* a snip type — nothing else in the UI is allowed to be colorful.
+
+---
+
+## 3. Distribution — two different problems
+
+These are frequently conflated. They are not the same problem, and conflating them will
+produce a broken plan.
+
+| Thing | How it ships | Containerized? |
+|---|---|---|
+| **Cloud API, worker, DB** | Docker image → Fly.io / Railway / any VPS / K8s | ✅ Yes — this is what containers are for |
+| **Desktop agent** | Signed native installer: `.msi`/NSIS `.exe` + notarized `.dmg` | ❌ **Impossible and unnecessary** |
+
+A container cannot touch the OS clipboard, own a tray icon, or hold a global hotkey.
+Containers are for the *services*; GoReleaser produces signed native binaries for the
+*agent*.
+
+**Build matrix:** the agent core cross-compiles with `CGO_ENABLED=0` for Windows from any
+machine. macOS is built on `macos-latest` (cgo for the webview, plus code signing and
+notarization — which we'd need regardless).
+
+---
+
+## 4. Architecture
+
+### 4.1 System shape
+
+```
+┌───────────────────────────── USER LAPTOP ─────────────────────────────┐
+│  snipwise-agent  (Go)                                               │
+│  ├── tray · global hotkey · clipboard watcher                       │
+│  ├── MIME classifier · guards (sensitive / self-write / dedupe)     │
+│  ├── local SQLite (FTS5 + local vector index)                      │
+│  ├── sync engine (op log → CRDT fold → transport)                  │
+│  ├── crypto (E2EE, Ed25519, Argon2id)                              │
+│  └── webview host ──► apps/agent-ui  (React/TS)                     │
+│                                                                     │
+│  Works 100% offline. Zero network calls unless sync is enabled.     │
+└──────────────────────────────┬──────────────────────────────────────┘
+                               │  ops (ciphertext) + blobs
+                               │  never proxied through our server
+            ┌──────────────────┴──────────────────┐
+            ▼                                     ▼
+   ┌────────────────────┐              ┌────────────────────┐
+   │ FREE TIER          │              │ PAID TIER          │
+   │ Google Drive       │              │ Cloudflare R2      │
+   │ appDataFolder      │              │ (S3-compatible)    │
+   │ user's own 15GB+   │              │ zero egress        │
+   │ $0 to us           │              │                    │
+   └────────────────────┘              └────────────────────┘
+            └──────────────────┬──────────────────┘
+                               ▼
+            ┌──────────────────────────────────────────┐
+            │  snipwise-api  (Go · Docker)             │
+            │  control plane only:                     │
+            │  identity · entitlements · billing       │
+            │  device registry (public keys)           │
+            │  storage pointers · push hints           │
+            │  CANNOT read clipboard content           │
+            └──────────────────┬───────────────────────┘
+                               ▼
+            ┌──────────────────────────────────────────┐
+            │  console  (Next.js)                      │
+            │  account · billing · history · teams     │
+            └──────────────────────────────────────────┘
+```
+
+### 4.2 The decision everything follows from
+
+> **The server is a control plane, not a data plane.**
+> Ops and blobs move **device → object store → device**, directly.
+> The server is only ever asked *"is this user allowed to do this?"*
+
+Why this matters:
+
+- **Free-tier COGS is structurally $0.** Not cheap — the bytes live in the user's own
+  Drive. *Abuse is also free for us*, so there is no fraud vector worth defending.
+- **No egress bill.** A competitor paying $0.09/GB to proxy clipboard history cannot
+  match a $0 free tier. **This is the moat.**
+- **The server is one small Go container.** Identity, billing, entitlements, device keys.
+  Not a data-intensive backend.
+- **Kill the server and nothing breaks.** Ops are self-verifying and transport-agnostic.
+  The "you can always leave" promise is architectural, not policy.
+
+### 4.3 Repo layout
+
+```
+snipwise/
+├─ go.work                        Go workspace
+├─ Taskfile.yml                   task runner (dev, build, test, migrate, seed)
+│
+├─ agent/                         github.com/snipwise/agent      — desktop app
+│  ├─ cmd/snipwise-agent/main.go
+│  └─ internal/
+│     ├─ app/                     lifecycle, wiring, single run loop
+│     ├─ platform/                every OS call behind an interface
+│     │  ├─ tray/  hotkey/  webview/  autostart/
+│     │  └─ notify/  keychain/  updates/  foreground/
+│     ├─ clipboard/               watcher · capture · classify · guards
+│     ├─ store/                   SQLite (FTS5 + vectors), migrations, repos
+│     ├─ sync/                    engine · oplog · fold · heads · blobs
+│     │  ├─ transport/            ← the BlobStore interface
+│     │  └─ localfs/ drive/ webdav/ s3/
+│     ├─ crypto/                  KDF · seal · sign · recovery · rotate
+│     ├─ ipc/                     Go ⇄ React bridge
+│     ├─ search/                  query planner (FTS + vector + filters)
+│     └─ convert/                 interface; TS-bridge impl initially
+│
+├─ services/
+│  ├─ api/                        github.com/snipwise/api       — Docker
+│  ├─ worker/                     github.com/snipwise/worker    — Docker
+│  └─ sync-gw/                    github.com/snipwise/syncgw    — Docker, ph.3
+│
+├─ pkg/                           SHARED by agent AND services
+│  ├─ op/                         op schema, canonical encoding, LWW merge
+│  ├─ snipmodel/                  domain types — single source of truth
+│  ├─ classify/                   MIME → SnipType
+│  └─ proto/                      protobuf contracts → generates TS
+│
+├─ apps/
+│  ├─ agent-ui/                   React — embedded in the agent webview
+│  └─ console/                    Next.js — cloud console
+│
+├─ packages/
+│  ├─ design-system/              tokens, primitives, type scale, motion
+│  ├─ api-client/                 generated TS client (local + cloud transports)
+│  └─ converters/                 31 converters — KEEP, pure logic, tested
+│
+├─ proto/                         Buf config + .proto sources
+├─ infra/
+│  ├─ docker/                     compose (api, worker, postgres, redis, minio)
+│  └─ dockerfiles/                multi-stage builds
+├─ docs/                          SYNC-PROTOCOL · SECURITY · adr/
+└─ .github/workflows/             ci.yml · release.yml (GoReleaser)
+```
+
+`pkg/` being shared is the strongest structural argument for Go: **the agent and the
+server are one codebase.** Op format and domain types cannot drift.
+
+### 4.4 The capture path
+
+The code that must never be wrong.
+
+```
+clipboard.Watch(ctx)                    event-driven on Windows · 1s poll macOS
+  ↓ GUARD 1  data.Sensitive        → drop.  password managers mark this.
+  ↓ GUARD 2  self-write?          → drop.  via Write()'s returned channel
+  ↓ GUARD 3  identical hash?      → drop.
+  ↓ GUARD 4  empty or over cap?   → drop.
+  ↓ debounce 150ms + coalesce bursts   (Word fires 3–5 events per single copy)
+  ↓ classify  MIME-aware:
+  ↓          text/html · image/svg+xml · application/json · text/uri-list
+  ↓ transcode image → ≤1568px WebP q0.82   (10–20× saving, invisible to user)
+  ↓ hash     SHA-256 → content-addressed, dedupes across devices for free
+  ↓ store    one transaction: snip + FTS row + asset
+  ↓ emit     push to UI (live insert, no refetch)
+  ↓ oplog    append + schedule debounced flush
+```
+
+### 4.5 IPC bridge
+
+Loopback HTTP + WebSocket on an **ephemeral port**, with a per-launch random token
+injected into the webview. Never place the token in a URL that could be logged; validate
+the `Origin` header; bind `127.0.0.1` only.
+
+Chosen over an in-process `Bind` bridge because it is inspectable in devtools, works with
+any webview implementation, supports streaming (live search-as-you-type, sync progress),
+and — the real reason — **the same TypeScript client talks to both the local agent and the
+cloud API.** One typed surface, two transports.
+
+### 4.6 The `platform/` boundary
+
+Every OS call sits behind an interface. This is load-bearing: it is what makes the one
+immature dependency (`gogpu/systray` at v0.1.2) survivable. If it is abandoned, one file
+changes. A direct `Shell_NotifyIconW` + `NSStatusItem` implementation is ~300 lines.
+
+---
+
+## 5. Sync Protocol
+
+Full spec: `docs/SYNC-PROTOCOL.md`. Summary of the load-bearing decisions.
+
+### 5.1 Ops
+
+Ops are **immutable, append-only, and signed**.
+
+```
+OP
+  id          ULID          sortable, device-local unique
+  device_id   UUID          who wrote it
+  lamport     u64           CAUSAL CLOCK — the only thing that orders operations
+  ts          int64         display only. NEVER used for conflict resolution.
+  kind        create|edit|trash|pin|move|rename
+  entity      snip_id
+  fields      { pinned: bool, folder_id, title, ... }    partial, per-field
+  blob_ref    "sha256:ab12…"                            0..1, content-addressed
+  sig         Ed25519(device_priv, canonical_bytes)
+```
+
+### 5.2 Conflict resolution
+
+Per-field **last-writer-wins on `(lamport, device_id)`**.
+
+Deterministic on every device, converges with no server, and is completely immune to
+clock skew. Wall-clock time is never used for ordering. Deletes are tombstones, so
+delete-wins and resurrection is an explicit event.
+
+### 5.3 Why Ed25519
+
+The server is an **untrusted relay**. It can **drop** ops (detected — a lamport gap is
+visible) or **replay** them. It **cannot forge** one.
+
+This is what lets us honestly claim *"we can't read or alter your clipboard history,"*
+and it is the property that makes syncing clipboard data — which contains passwords,
+API keys, and PII — legitimate at all.
+
+### 5.4 Storage layout: immutable segments + a head pointer
+
+Google Drive has no atomic append and slow, eventually-consistent listing. So we never
+write per-snip files and never trust a fresh list.
+
+```
+appDataFolder/
+├── heads/<device_id>.json            tiny: { lamport, latest_segment, seq, updated_at }
+└── segments/<device_id>/<seq>.ndjson immutable, append-once, ~2–5MB, rolled
+```
+
+Each device is the **sole writer of its own namespace**. No contention, no locks, no
+coordination. A syncing device:
+
+1. Reads `heads/*` — **one small file per remote device** (no `files.list` at all)
+2. For each head where `seq` > local high-water mark → fetch only the new segments
+3. Folds ops into local SQLite — **idempotent by op `id`**
+4. Writes its own new segments, then writes its own head **last** (the head is the
+   commit marker, so a torn segment is invisible until its head lands)
+
+**Sync cost is O(new bytes), not O(history).** A device offline for a month downloads one
+month of ops. And the pattern works identically on Drive, WebDAV, S3, and a local folder,
+because it only needs **GET, PUT, DELETE**.
+
+**Blobs** (images) are separate and content-addressed by SHA-256 → deduped across all of
+a user's devices for free, and uploaded only if not already present.
+
+### 5.5 Search vs. privacy
+
+The server indexes only **non-sensitive metadata** (type, timestamp, size, folder, device)
+so it can power date/folder/type filters on the web console. **Full-text and semantic
+search happen client-side**, after decryption — SQLite FTS5 in the agent, WebCrypto plus
+an in-browser index in the console. The server never sees content, and search still feels
+instant.
+
+---
+
+## 6. Cryptography
+
+| Concern | Choice | Notes |
+|---|---|---|
+| KDF | **Argon2id** (`x/crypto/argon2`) | With a per-user salt, calibrated params |
+| Content encryption | **XChaCha20-Poly1305** | Per-op nonce; 24-byte random |
+| Signing | **Ed25519** | Per-device keypair; public key registered at pairing |
+| Recovery | **24-word seed** | See below — highest-stakes UX in the product |
+| Token storage | OS keychain | Win Credential Manager / macOS Keychain |
+
+### 6.1 The recovery key is the biggest UX risk
+
+A user who loses their seed **permanently loses their entire clipboard history**. There is
+no reset, no support path, no backdoor — by design. This needs real design attention, a
+tested enrolment flow, and honest confirmation copy. It is a phase-3 first-class
+deliverable, not a settings toggle. Do not let it ship as an afterthought.
+
+---
+
+## 7. Data Model
+
+### 7.1 Local — SQLite (per device, `modernc.org/sqlite`, FTS5)
+
+| Table | Purpose |
+|---|---|
+| `snips` | id, type, title, content_text, content_hash, preview, folder_id, is_pinned, is_favorite, timestamps, deleted_at |
+| `folders` | id, name, parent_id, color, icon, sort_order, timestamps, deleted_at |
+| `snip_assets` | id, snip_id, asset_type, local_path, mime_type, size_bytes, width, height |
+| `oplog` | op_id, device_id, lamport, kind, entity_id, payload, synced |
+| `sync_state` | device_id, remote_head_seq, last_sync_at, last_error |
+| `settings` | key/value |
+| `conversions` | conversion history (re-runnable) |
+| `snips_fts` | FTS5 virtual table over content + title |
+
+### 7.2 Server — Postgres (metadata only)
+
+| Table | Holds | Never holds |
+|---|---|---|
+| `users`, `sessions` | identity; hashed **rotating** refresh tokens; IP + UA | — |
+| `devices` | public keys, OS, name, last_seen, revoked_at | — |
+| `entitlements` | plan, max_devices, retention_days, max_bytes | — |
+| `blobs` | hash, **byte_size**, provider, storage_key, refcount | plaintext |
+| `ops_index` | op_id, entity_id, kind, lamport, **byte_size**, ciphertext ref | **plaintext** |
+| `sync_heads` | per-device lamport + segment ref | — |
+| `billing`, `usage_counters` | Stripe state, period usage | — |
+| `orgs`, `vaults`, `audit_log` | phase 7 | — |
+
+---
+
+## 8. Storage Adapters
+
+All adapters implement one `BlobStore` interface. The op format is identical across all
+of them, so a user's data is portable when they change tier or provider.
+
+| Provider | User's free quota | Our cost | API friction | Code | Ship |
+|---|---|---|---|---|---|
+| **Google Drive** `appDataFolder` | 15 GB (100 GB+ Google One) | **$0** | **Lowest** — `drive.appdata` is a **non-sensitive** scope | 1 adapter | **ph.3** |
+| **Local folder / NAS** | unlimited | **$0** | Trivial | ~150 lines, no OAuth | **ph.1** |
+| **WebDAV** → Nextcloud, pCloud, Box, Proton | 5–10 GB; **unlimited** self-hosted | **$0** | Medium — but free tiers often rate-limit | 1 adapter | ph.3.5 |
+| **User's own S3** (R2/B2/Wasabi/MinIO/Spaces) | they pay the provider | **$0** | Low — one S3 SDK | 1 adapter | ph.3.5 |
+| **Cloudflare R2** *(our paid tier)* | n/a | $0.015/GB-mo, **$0 egress** | Low | — | ph.5 |
+
+**Rejected:** AWS S3 ($0.09/GB egress — 10× the bill for the same data) · OneDrive/MS
+Graph (Azure AD app registration + consent review, not worth it for v1) · iCloud (no public
+third-party API exists) · Dropbox (2 GB free is far too small for image-heavy history).
+
+### 8.1 Adapter sequencing
+
+Develop the sync protocol against the **cheapest possible harness** — a local folder. No
+OAuth, no rate limits, no eventual consistency. Google Drive is the *most hostile* provider
+(gradual list consistency, the "invalid parent folder" error, no atomic rename, rate limits
+requiring truncated exponential backoff, user-wipeable hidden data), so proving the
+protocol there proves it everywhere. WebDAV and S3 are strictly easier: atomic PUT, strong
+read-after-write, plain GET/PUT/DELETE.
+
+The local-folder adapter earns its place three times: dev/CI test harness, first sync
+release, and the proof of the "you can always take your data and leave" claim.
+
+---
+
+## 9. SaaS Model
+
+### 9.1 The honest enforcement boundary
+
+Because ops go to the user's own storage, **the server cannot hard-enforce a byte limit.**
+It never sees the bytes. Any product claiming otherwise is lying. Design around it:
+
+| | Enforcement | Honest? |
+|---|---|---|
+| **Free (BYO storage)** | Client-side soft cap, honor system | ✅ Fine — **our cost of abuse is exactly $0** |
+| **Paid** | Server-proxied blob upload to R2, so we *do* see sizes | ✅ Hard enforcement, achievable |
+
+So the **hard** meters are the two the server can bill on without decrypting anything:
+**device count** and **retention window**. The byte ceiling is a client-side nudge on the
+free tier, and becomes hard the moment we proxy the paid tier's bytes.
+
+### 9.2 Tiers
+
+| | **Free** | **Pro** — $4/mo or $39 lifetime | **Teams** — $8/user/mo |
+|---|---|---|---|
+| `Win+V` popup, unlimited **local** snips | ✅ | ✅ | ✅ |
+| All 31 converters | ✅ | ✅ | ✅ |
+| Devices | **1** | Unlimited | Unlimited |
+| Cloud sync, E2EE | **30-day retention** | Unlimited | Shared vaults |
+| History | 30 days | Unlimited | Policy-driven |
+| Storage used | **User's own** (Drive / WebDAV / local) | Our R2 **or** theirs | Our R2 **or** theirs |
+| AI actions | — | ✅ | ✅ |
+| Local semantic search | — | ✅ | ✅ |
+| SSO, audit log, retention policy | — | — | ✅ |
+| **Our cost** | **$0** | ~$0.015/GB-mo | ~$0.015/GB-mo |
+
+*Folder limits appear in the UI as a friendly free-tier affordance, but the enforced meters
+are devices + retention + bytes. Folder count is a poor proxy for value and cannot be
+verified under E2EE.*
+
+### 9.3 What actually sells
+
+1. **The habit.** Owning `Win+V` is worth more than any feature. This is why the free tier
+   must never be annoying — it *is* the acquisition engine.
+2. **The compliance angle is where the B2B money is.** Clipboard history is a known DLP
+   leak surface; people paste credentials and PII into chat constantly. "Shared clipboard
+   vault with retention + immutable audit log" sells to security teams at 5–10× consumer ARPU.
+3. **Free-tier COGS of $0 is itself a sales argument** competitors cannot match.
+
+### 9.4 Technical moat
+
+- **Format fidelity** — rich text, images, and file lists round-trip correctly. Most
+  clipboard managers mangle these.
+- **Local semantic search** — embeddings computed on-device; index synced E2EE. Private
+  *and* fast.
+- **The action layer** — summarize / translate / extract structured data / explain-this-error
+  / snippet→code, over the user's choice of model, with BYO key.
+- **Honest transport choice** — Drive *or* your own storage, same data, exportable.
+  Nobody else lets you leave.
+
+**Prior art to be aware of:** `midgard` (Changkun Ou's project, built on this clipboard
+library) does cross-machine clipboard sync; Maccy, Paste, and Raycast exist. Our defensible
+ground is **E2EE + local-first + compliance**, not "we sync clipboards."
+
+---
+
+## 10. Security Model
+
+| Threat | Mitigation |
+|---|---|
+| Server reads clipboard | E2EE (XChaCha20-Poly1305). Ciphertext only. |
+| Server forges/tampers | Ed25519 per-op signing, verified on fold. Drops → visible lamport gaps. |
+| Server refuses to sync | Ops are self-verifying; export/import your own op log. No lock-in. |
+| **Passwords captured** | `Data.Sensitive` reads password-manager marks (macOS `org.nspasteboard.ConcealedType`, Windows `ExcludeClipboardContentFromMonitorProcessing`, KeePassXC hint) → never stored, never uploaded. **Hard requirement in phase 1.** |
+| Lost encryption key | 24-word recovery seed. **See §6.1 — highest-stakes UX.** |
+| Stolen device token | 15-min access token + rotating hashed refresh token, per-device revoke. Sessions track IP+UA for compromise detection. |
+| Agent runs privileged | **Per-user session only. Never a Windows Service** — Session 0 has a clipboard the user never sees. |
+| Stolen local DB | Optional app-level envelope encryption; OS keychain for tokens. |
+| **Clipboard-within-clipboard** | `Write()`'s returned channel suppresses capture of our own writes. |
+
+### 10.1 Security principles (from the original brief — unchanged)
+
+- No cloud upload unless the user enables sync
+- No account required for core use
+- Clipboard content never leaves the machine
+- No logging of snip content
+- Sync payloads encrypted before upload
+- OAuth tokens in the OS keychain
+- Minimum Drive permissions — `appDataFolder` only, never full Drive access
+
+---
+
+## 11. Tech Stack
+
+| Concern | Choice | Rejected alternative |
+|---|---|---|
+| Language | **Go 1.25+** | Rust — pivot decision |
+| Clipboard | `golang.design/x/clipboard` **v0.11.0** | cgo-dependent variants; polling watchers |
+| Tray | `gogpu/systray` v0.1.2 ⚠️ | `getlantern/systray` (requires cgo) |
+| Local DB | `modernc.org/sqlite` + FTS5 | `mattn/go-sqlite3` (cgo) |
+| Server DB | Postgres 16 + `pgx/v5` + **`sqlc`** + **Atlas** | GORM (runtime errors), ent (overkill) |
+| HTTP | **`chi` v5** | Gin / Echo / Fiber — heavier, more opinions |
+| Crypto | `x/crypto/argon2`, `chacha20poly1305`, `ed25519` | — |
+| S3 | `aws-sdk-go-v2` (endpoint override) | per-vendor SDKs |
+| WebDAV | stdlib `net/http` | — |
+| Drive | `google.golang.org/api/drive/v3` | — |
+| Contracts | **Buf / protobuf** | hand-maintained `shared-types` |
+| Logging | `log/slog` | — |
+| Tests | `testify` · `golangci-lint` · `Task` | — |
+| Desktop UI | **Embedded webview in the Go agent** | Wails (macOS main-thread conflict), Electron/Tauri shell (2nd process) |
+| Cloud UI | **Next.js** | — |
+| Converters | **TypeScript** (phase-gated) | Go port — deferred, see §14 |
+| Money / email / obs | Stripe · Resend · Sentry · PostHog | — |
+| Distribution | **GoReleaser** | — |
+
+**Why embedded webview, not Wails:** on macOS, both Wails and any systray library want the
+`NSApp` main thread. For an always-on tray agent that is a real conflict. Owning the
+process and hosting the webview ourselves gives full control of the hotkey→UI path.
+
+---
+
+## 12. Roadmap
+
+| Phase | Ships | Gate |
+|---|---|---|
+| **0** Foundation | Cleanup · `git init` · `go.work` · CI · Docker · `pkg/op` v1 | `task dev` up, migrations run, CI green |
+| **1** Agent core | Tray · hotkey · watcher · MIME classify · **Sensitive guard** · SQLite+FTS5 · popup shell · `localfs` adapter | `Win+V` offline on Windows; hotkey→visible <100ms |
+| **2** Platform parity | macOS `.app` + `LSUIElement` · codesign + notarize · installers · auto-update | Signed builds from CI on both OSes |
+| **3** Sync | E2EE + recovery key · Ed25519 · LWW fold · head-pointer protocol · **Drive adapter** | 2 devices converge · offline-30-days works · **serverless** |
+| **4** SaaS | `api` (chi/sqlc/pgx/atlas) · auth/sessions/tokens · entitlements · **console** | Sign up → pair agent → sync |
+| **5** Revenue | Stripe · Free/Pro gates · paid enforcement via proxied R2 | Paid flow works end-to-end |
+| **6** Moat | WebDAV + user-S3 · local semantic search · AI actions · recipes | 50k snips, search <100ms, local |
+| **7** Teams | Orgs · shared vaults · audit log · retention · SSO | First design partner onboarded |
+
+### 12.1 Known risks
+
+| Risk | Mitigation |
+|---|---|
+| `gogpu/systray` is v0.1.2 and may stall | Behind `platform/tray`. Direct `Shell_NotifyIconW` + `NSStatusItem` is ~300 lines. |
+| Recovery-key UX causes data loss | First-class phase-3 deliverable with tested enrolment and honest copy. |
+| Drive eventual consistency / API quirks | Head-pointer protocol removes `files.list` from the hot path. Exported exponential backoff. |
+| Image bytes dominate storage cost | Downscale to ≤1568px WebP at capture time (10–20× reduction). Ship in phase 1, not phase 6. |
+
+---
+
+## 13. Repo Cleanup Manifest
+
+Current state: **8.29 GB, of which 8.01 GB is Rust build artifacts.** Real source is ~0.3 MB.
+
+| Action | Path | Notes |
+|---|---|---|
+| **DELETE** | `apps/desktop/src-tauri/` | 8.01 GB. Entire Rust backend + `target/`. |
+| **DELETE** | `apps/desktop/src/` | All component markup. **142 hardcoded `gray-*`/`violet-*` classes** across 18 files; three conflicting design systems; duplicated `SnipCard`/`ClipboardCard` and `ConversionModal`/`ConversionPanel`. Greenfield rewrite. |
+| **DELETE** | `package-lock.json` | Conflicts with `pnpm-lock.yaml` |
+| **DELETE** | root `vite` dependency | Wrong major (v8 vs desktop's v5); root Vite is not a thing |
+| **KEEP** | `packages/converters/` | 31 converters + vitest. Pure logic, UI-independent. **The most valuable file set in the repo.** |
+| **KEEP (as reference)** | `docs/DESIGN-SYSTEM.md` | Input, not a contract. Has mojibake and lists uninstalled fonts. |
+| **MINE** | `apps/desktop/src/styles/globals.css` | The `@theme` token pattern is right; the dark palette is raw material. |
+| **REWRITE** | `docs/ARCHITECTURE.md` | Describes the Rust system |
+| **REWRITE** | `infra/docker/docker-compose.yml` | Drop `floci`; add minio, real services |
+| **KEEP as roadmap** | `services/*/README.md` | Becomes the real Go services |
+| **REPLACE** | `packages/shared-types/` | Generated from protobuf |
+| **REINSTALL** | `node_modules/` | Broken — `node_modules/vite/package.json` unreadable |
+| **GITIGNORE** | `graphify-out/` | Tooling artifact, 1.8 MB |
+| **ADD** | `git init` | **This is currently not a git repository.** No history, no safety net. |
+| **ADD** | `.gitignore` | `target/`, `node_modules/`, `graphify-out/`, `dist/`, `.env`, `*.db` |
+| **ADD** | `go.work`, `Taskfile.yml`, `buf.yaml`, `.env.example` | — |
+| **ADD** | `.github/workflows/{ci,release}.yml` | GoReleaser |
+| **ADD** | `infra/dockerfiles/` | Multi-stage |
+
+**Result: 8.29 GB → ~1 MB of real source, on a clean monorepo with version control.**
+
+### 13.1 What survives, and why it's worth more than the code
+
+- `packages/converters/` — 31 tested converters, zero UI dependency
+- The **domain model** (snips, folders, assets, conversions, settings, type detection),
+  already validated by the Rust backend
+- Component **behaviour** specs (search debounce, filter tabs, category grouping, folder
+  CRUD flows) — read as requirements, then rewrite
+
+---
+
+## 14. Decisions Log
+
+### 14.1 Decided — do not revisit without discussion
+
+| # | Decision |
+|---|---|
+| 1 | Go for the agent **and** the services; one shared `pkg/` |
+| 2 | Embedded webview hosted by the Go agent (not Wails, not a shell process) |
+| 3 | Next.js is the **cloud console only** — never the desktop app |
+| 4 | Server is a **control plane**, not a data plane; never proxy user data |
+| 5 | **Mandatory E2EE** (XChaCha20-Poly1305) + Ed25519 op signing |
+| 6 | **Freemium + Pro subscription + lifetime deal** ($4/mo · $39 lifetime · $8/user Teams) |
+| 7 | **Converters stay in TypeScript** initially; Go port deferred and not planned |
+| 8 | Free tier = **user's own storage** (Drive `appDataFolder` first) |
+| 9 | Adapter order: `localfs` (ph.1) → `drive` (ph.3) → `webdav` + `s3` (ph.3.5) |
+| 10 | Greenfield UI — all current component markup discarded |
+| 11 | Immutable-segment + head-pointer sync protocol |
+| 12 | Own our auth; no hosted-auth dependency |
+| 13 | Enforced free-tier meters are **devices + retention** (server-visible), not folders |
+| 14 | `packages/design-system/` shared by both UIs; pages are separate apps |
+
+### 14.2 Deferred — open questions
+
+| # | Question | Blocked on |
+|---|---|---|
+| 1 | **Popup visual design direction** | Owner to share visual references |
+| 2 | Web console page designs | After design direction is set |
+| 3 | Whether converters ever move to Go | Only if UI latency becomes a measured problem |
+| 4 | Which AI provider(s) for the action layer, and BYO-key UX | Phase 6 |
+
+### 14.3 Rejected — with reasons, so nobody re-litigates
+
+| Option | Why not |
+|---|---|
+| Tauri + Rust backend | Pivot to Go. One codebase for agent + services. |
+| Electron / Tauri as the agent shell | Adds a 2nd process and an IPC hop on the hotkey path; reintroduces non-Go |
+| Wails v2 | macOS `NSApp` main-thread conflict with any systray library |
+| Next.js as the desktop app | A web page cannot watch a clipboard; SSR is useless in a webview |
+| AWS S3 | $0.09/GB egress — 10× the bill for identical data |
+| OneDrive / MS Graph | Azure AD app registration + Microsoft consent review |
+| iCloud Drive | No public third-party API exists |
+| Dropbox | 2 GB free is far too small for image-heavy history |
+| GORM / ent | `sqlc` + `pgx` + Atlas is the 2026 default; compile-time types, no reflection |
+| Folder count as the enforced meter | The server cannot see folders under E2EE — unverifiable, and a poor value proxy |
+| Proxying user data through our servers | Would destroy the $0 free-tier economics that are the core moat |
+
+### 14.4 For AI agents
+
+Before changing anything in this repo:
+
+1. **Read the rationale, not just the decision.** Every row in §14.1 exists because the
+   obvious alternative was considered and rejected for a stated reason.
+2. **Never add a data path through the server.** If a feature seems to need it, the feature
+   is wrong, not §4.2.
+3. **Never weaken or bypass a guard in §4.4.** The `Sensitive` guard is a correctness and
+   trust requirement, not a filter you can toggle.
+4. **`pkg/` is shared.** Logic that needs to exist in both the agent and a service belongs
+   there, not duplicated.
+5. **Add OS calls to `platform/`, not inline.** The interface boundary is what makes the
+   immature tray dependency survivable.
+6. **Do not add an ORM.** `sqlc` + `pgx` + Atlas.
+7. **The current UI is intentionally deleted.** Do not restore it, and do not treat its
+   markup as a design reference. Behaviour specs in §13.1 are the only thing worth
+   salvaging.
+8. **If you are tempted to add a data field, ask what the server can see about it.** Under
+   E2EE it sees only sizes, counts, types, and timestamps.

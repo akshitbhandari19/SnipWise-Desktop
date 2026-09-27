@@ -1,0 +1,40 @@
+# Snipwise Docker Compose for later backend testing.
+#
+# Default profile: postgres + redis (used by auth-service, sync-service).
+# AWS-local profile: adds Floci for personal AWS-style local testing.
+#
+# These services are NOT required for the desktop app (it uses SQLite locally).
+# They exist so you can spin up a backend environment for integration tests
+# without provisioning cloud resources.
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: snipwise-postgres
+    environment:
+      POSTGRES_USER: snipwise
+      POSTGRES_PASSWORD: snipwise
+      POSTGRES_DB: snipwise
+    ports:
+      - "5432:5432"
+    volumes:
+      - snipwise_pg:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7
+    container_name: snipwise-redis
+    ports:
+      - "6379:6379"
+
+  # Floci — local AWS emulation (S3, SQS, Lambda, DynamoDB, etc.).
+  # Only starts when explicitly requested: docker compose --profile aws-local up -d
+  floci:
+    image: ghcr.io/floci-io/floci:latest
+    container_name: snipwise-floci
+    ports:
+      - "4566:4566"
+    profiles:
+      - aws-local
+
+volumes:
+  snipwise_pg:

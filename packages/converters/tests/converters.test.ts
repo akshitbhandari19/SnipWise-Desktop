@@ -3,7 +3,7 @@
  * Covers the trickiest pure functions: case conversion (tokenization),
  * base64 unicode round-trip, color math round-trips, CSV round-trip.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect } from "bun:test";
 import {
   toCamelCase,
   toPascalCase,

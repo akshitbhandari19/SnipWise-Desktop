@@ -5,7 +5,7 @@
 > we are deliberately not building, and why every load-bearing decision was made.
 > If a decision here has a stated rationale, do not "improve" it without reading the rationale.
 
-- **Status:** v0.1.0 · pre-launch · architecture approved, implementation not started
+- **Status:** v0.1.0 · pre-launch · **Phase 0 complete** (foundation). No user-facing feature yet.
 - **Last updated:** 2026-09-27
 - **Owner:** Snipwise
 - **License:** MIT
@@ -596,9 +596,9 @@ Current state: **8.29 GB, of which 8.01 GB is Rust build artifacts.** Real sourc
 |---|---|---|
 | **DELETE** | `apps/desktop/src-tauri/` | 8.01 GB. Entire Rust backend + `target/`. |
 | **DELETE** | `apps/desktop/src/` | All component markup. **142 hardcoded `gray-*`/`violet-*` classes** across 18 files; three conflicting design systems; duplicated `SnipCard`/`ClipboardCard` and `ConversionModal`/`ConversionPanel`. Greenfield rewrite. |
-| **DELETE** | `package-lock.json` | Conflicts with `pnpm-lock.yaml` |
+| **DELETE** | `package-lock.json` | Superseded by `bun.lock` (see §13.0) |
 | **DELETE** | root `vite` dependency | Wrong major (v8 vs desktop's v5); root Vite is not a thing |
-| **KEEP** | `packages/converters/` | 31 converters + vitest. Pure logic, UI-independent. **The most valuable file set in the repo.** |
+| **KEEP** | `packages/converters/` | 31 converters + `bun:test`. Pure logic, UI-independent. **The most valuable file set in the repo.** |
 | **KEEP (as reference)** | `docs/DESIGN-SYSTEM.md` | Input, not a contract. Has mojibake and lists uninstalled fonts. |
 | **MINE** | `apps/desktop/src/styles/globals.css` | The `@theme` token pattern is right; the dark palette is raw material. |
 | **REWRITE** | `docs/ARCHITECTURE.md` | Describes the Rust system |
@@ -607,13 +607,40 @@ Current state: **8.29 GB, of which 8.01 GB is Rust build artifacts.** Real sourc
 | **REPLACE** | `packages/shared-types/` | Generated from protobuf |
 | **REINSTALL** | `node_modules/` | Broken — `node_modules/vite/package.json` unreadable |
 | **GITIGNORE** | `graphify-out/` | Tooling artifact, 1.8 MB |
-| **ADD** | `git init` | **This is currently not a git repository.** No history, no safety net. |
+| **ADD** | `git init` | Done. Baseline commit `3c78d33`, branch `legacy/ui`, tag `pre-pivot`. |
 | **ADD** | `.gitignore` | `target/`, `node_modules/`, `graphify-out/`, `dist/`, `.env`, `*.db` |
 | **ADD** | `go.work`, `Taskfile.yml`, `buf.yaml`, `.env.example` | — |
 | **ADD** | `.github/workflows/{ci,release}.yml` | GoReleaser |
 | **ADD** | `infra/dockerfiles/` | Multi-stage |
 
 **Result: 8.29 GB → ~1 MB of real source, on a clean monorepo with version control.**
+
+### 13.0 Executed, with one deviation worth recording
+
+Phase 0 is done. The table above is the original plan; what actually happened
+differs in one respect that matters:
+
+> **The old Tauri app was not deleted outright.** A baseline commit
+> (`3c78d33`, tagged `pre-pivot`) was taken on `main` first, and the pre-pivot
+> tree was preserved on the branch **`legacy/ui`**. The 18 Rust source files and
+> 41 UI files are recoverable there. Deleting first and hoping git had them was
+> not a risk worth taking with the only copy of the domain model.
+
+Other corrections to the plan as written:
+
+- The plan assumed pnpm. The whole TypeScript workspace is **Bun** now
+  (`bun@1.4.0`, `bun:test`), so `pnpm-lock.yaml` and `.npmrc` went as well as
+  `package-lock.json`. `bun.lock` is the only JS lockfile.
+- The plan said to rewrite `services/*/README.md` into Go services. They were
+  left alone; the new services are `services/{api,worker,sync-gw}`.
+- The plan did not mention `packages/shared-types` being replaced by generated
+  protobuf. It was deleted, per the architecture.
+
+Verified before this was called complete: `task build`, `task vet`, `task test`
+(5 Go modules + 16 Bun tests), `task lint` (gofmt + golangci-lint clean across
+all 5 modules + `tsc`), `task compose:config`, both Docker images build, the
+initial migration applies to a clean Postgres 16, and the api/worker containers
+serve with zero restarts.
 
 ### 13.1 What survives, and why it's worth more than the code
 

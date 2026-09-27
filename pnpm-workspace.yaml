@@ -1,7 +1,0 @@
-# pnpm workspace definition
-# Lists every package that pnpm should treat as part of the monorepo.
-# `apps/*`   -> the Tauri desktop application (the product)
-# `packages/*` -> shared libraries consumed by the app (converters, types, ui)
-packages:
-  - "apps/*"
-  - "packages/*"

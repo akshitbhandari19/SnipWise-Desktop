@@ -1,0 +1,9 @@
+go 1.25
+
+use (
+	./agent
+	./pkg
+	./services/api
+	./services/sync-gw
+	./services/worker
+)

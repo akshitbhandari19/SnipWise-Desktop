@@ -10,11 +10,13 @@ first have read its row in §14 and its stated reason.
 ```bash
 task dev        # run API + worker + Postgres + Redis + MinIO
 task build      # build all Go modules
-task test       # go test ./... across the workspace
+task test       # go test ./... across the workspace, then bun test
 task lint       # golangci-lint + tsc --noEmit
 task migrate    # apply Atlas migrations to the local Postgres
-task seed       # seed local dev data
+task --list     # everything else
 ```
+
+Some tools are not vendored. If one is missing, run the matching `task <tool>:install`.
 
 ## Non-negotiables
 

@@ -1,93 +1,51 @@
-# Snipwise Architecture
+# Architecture
 
-## Overview
+**The architecture is documented in [`PROJECT.md`](../PROJECT.md).** This file
+is only a map to the parts of it you probably want.
 
-```
-┌──────────────────────────────────────────────┐
-│              Snipwise Desktop App             │
-│          Tauri v2 + React + TypeScript         │
-├──────────────────────────────────────────────┤
-│ Popup UI (undecorated, always-on-top)        │
-│ Dashboard UI (sidebar + masonry grid)         │
-│ Settings UI (7 sections)                      │
-│ Onboarding (welcome + hotkey setup)          │
-├──────────────────────────────────────────────┤
-│ Zustand stores (snips, folders, settings)    │
-│ Tauri bridge (typed invoke wrappers)         │
-├──────────────────────────────────────────────┤
-│ Tauri Commands (IPC)                         │
-│ ├── snips: CRUD + filters + search           │
-│ ├── folders: CRUD                             │
-│ ├── settings: get/set key-value               │
-│ ├── clipboard: read/write                     │
-│ ├── hotkeys: rebind at runtime               │
-│ ├── notifications: manual fire               │
-│ └── storage: asset read/write + data URL     │
-├──────────────────────────────────────────────┤
-│ Rust Services                                │
-│ ├── Clipboard watcher (poll, 600ms)          │
-│ ├── Database (rusqlite + r2d2 pool)         │
-│ ├── Type detector (image→color→url→code→text)│
-│ ├── File storage (app-data/snip_assets/)    │
-│ └── Window manager (popup toggle/center)     │
-├──────────────────────────────────────────────┤
-│ SQLite (bundled, WAL mode)                   │
-│ App-data dir (OS-scoped, per-user)           │
-└──────────────────────────────────────────────┘
-```
+> The version of this document that described the old Tauri/Rust desktop app has
+> been removed. That system no longer exists in the tree — its source is
+> preserved on the `legacy/ui` branch if you need to consult it.
 
-## Data flow: clipboard capture
+## Start here
 
-```
-User copies content
-    ↓
-Clipboard watcher polls (600ms)
-    ↓
-arboard reads clipboard (image priority > text)
-    ↓
-SHA-256 content hash → dedupe (5s window)
-    ↓
-Type detector classifies (image / color / url / code / text)
-    ↓
-Insert snip row + save image asset (if image)
-    ↓
-Emit "snip://captured" event (popup/dashboard listen)
-    ↓
-Fire desktop notification (if enabled)
-```
+| If you want to know… | Read |
+|---|---|
+| What we are building and why | [`PROJECT.md` §1 — The Vision](../PROJECT.md#1-the-vision) |
+| What we are deliberately **not** building | [`PROJECT.md` §1.5 — Anti-goals](../PROJECT.md#15-explicit-anti-goals) |
+| How the pieces fit together | [`PROJECT.md` §4 — Architecture](../PROJECT.md#4-architecture) |
+| Why the server is not a data plane | [`PROJECT.md` §4.2](../PROJECT.md#42-the-decision-everything-follows-from) |
+| How sync works | [`PROJECT.md` §5 — Sync Protocol](../PROJECT.md#5-sync-protocol) |
+| The exact op wire format | [`pkg/op/canonical.go`](../../pkg/op/canonical.go) header comment |
+| Database schema | [`infra/atlas/schema.sql`](../atlas/schema.sql) |
+| Current phase and roadmap | [`PROJECT.md` §12 — Roadmap](../PROJECT.md#12-roadmap) |
+| Which decisions are open | [`PROJECT.md` §14.2 — Deferred](../PROJECT.md#142-deferred--open-questions) |
 
-## Multi-window
+## The three shapes in the tree
 
-- **main** window: standard decorated window hosting Dashboard, Settings, Onboarding
-- **popup** window: undecorated, always-on-top, skip-taskbar, hidden by default
-  - Toggled via global shortcut (Alt+V default)
-  - Auto-hides on focus loss (matches Win+V behavior)
+**`pkg/`** — shared by the agent *and* the services, so the domain model and the
+op format cannot drift between them. This is the strongest structural argument
+for Go, and it is why `pkg/op` is the first thing built.
 
-## Converter system
+**`agent/`** — the desktop process. Tray, global hotkey, clipboard watcher, local
+SQLite, sync engine, E2EE, and the host for the embedded webview. Every OS call
+sits behind an interface in `internal/platform/`; the reason is in that package's
+doc comment.
 
-Pure functions in `@snipwise/converters` — no DB, no IPC, no side effects.
-```
-(input: string, conversionType) → output: string
-```
-Image conversions are an exception: they re-encode via HTML Canvas and save
-to disk through a Tauri command.
+**`services/`** — the control plane, containerised. `api` and `worker` are real
+skeletons with a health surface; `sync-gw` is a phase 3 placeholder. None of them
+can accept, store, or log clipboard content.
 
-## Sync (future, disabled)
+## Reading order for a new contributor
 
-The `sync_state` table exists in the schema. An adapter interface is defined
-but the provider is hardcoded to "local" (no-op). When enabled later:
+1. This file.
+2. `PROJECT.md` §1 and §14. Skim, do not memorise.
+3. `pkg/op/canonical.go` — the header comment is the wire format, and the tests
+   next to it explain why it is built the way it is.
+4. `AGENTS.md` — the rules you are expected to follow.
 
-```
-Desktop app → Sync Engine → Google Drive (appDataFolder)
-```
+## Where the full spec lives
 
-Minimum permissions. No full Drive access. No personal file scanning.
-
-## Security principles
-
-- Local-first: no cloud upload unless user enables sync
-- No account required for core use
-- Clipboard content never leaves the machine
-- No logging of snip content
-- Sync payloads encrypted before upload
-- OAuth tokens stored in OS keychain (future)
+`PROJECT.md` is the single source of truth. It is written to be read by humans
+and by AI agents alike, and §14 is a decisions log: read the stated reason
+before changing anything in it.

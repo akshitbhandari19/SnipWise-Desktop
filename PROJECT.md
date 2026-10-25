@@ -5,8 +5,8 @@
 > we are deliberately not building, and why every load-bearing decision was made.
 > If a decision here has a stated rationale, do not "improve" it without reading the rationale.
 
-- **Status:** v0.1.0 · pre-launch · **Phase 0 complete** (foundation). No user-facing feature yet.
-- **Last updated:** 2026-09-27
+- **Status:** v0.1.0 · pre-launch · **Phase 0 complete, Phase 1 underway**. The portable Windows test draft joins guarded capture and local UI with owner-run login, Google Drive sync, and a pixel companion. The local two-device encrypted-storage harness passes; live Google consent and Windows bundle behavior still need hands-on validation. Lossy WebP transcoding, live IPC events, Mac parity, and measured latency remain Phase 1 gates.
+- **Last updated:** 2026-10-25 (rows 25–26)
 - **Owner:** Snipwise
 - **License:** MIT
 
@@ -64,7 +64,7 @@ These are decisions, not preferences. Do not revisit without explicit discussion
 | 1 | **Backend is Go** | One codebase for the desktop agent and the cloud services. The op format and domain model literally cannot drift. |
 | 2 | **Frontend is TypeScript** | React for the agent's embedded UI; Next.js for the cloud console. |
 | 3 | **Windows and macOS are both first-class** | Not Windows-first-with-mac-support. `Win+V` / `Cmd+Shift+V` parity on both. |
-| 4 | **Must feel exactly like `Win+V`** | Hotkey → visible in <100ms. The habit *is* the product. |
+| 4 | **Must feel as fast as `Win+V`** | Hotkey → visible in <100ms. Test whether `Win+V` can be claimed on supported Windows versions; provide a reliable configurable fallback when the OS reserves it. The habit *is* the product. |
 | 5 | **Works fully offline** | Every feature except sync. No network call on the hotkey path, ever. |
 | 6 | **E2EE is mandatory for all cloud sync** | Clipboard data contains credentials. Trust is the product. |
 | 7 | **The agent has a UI** | An embedded webview hosted by the Go agent — not a separate process, not a browser tab. |
@@ -86,7 +86,7 @@ State these clearly so nobody drifts into them.
 
 | Phase | Metric |
 |---|---|
-| 1 | `Win+V` → popup visible in <100ms on Windows, fully offline |
+| 1 | Registered hotkey → popup visible in <100ms on Windows, fully offline; test `Win+V` compatibility separately |
 | 3 | Two devices converge; a device offline 30 days syncs correctly; killing the server breaks nothing |
 | 5 | A paying customer completes the full purchase → sync flow unaided |
 | 6 | Full-text + semantic search across 50k snips in <100ms, entirely local |
@@ -106,15 +106,17 @@ State these clearly so nobody drifts into them.
 | Convert | all 31 converters, grouped by category | user-defined converters |
 | Security | `Sensitive` guard (never store passwords from 1Password/Bitwarden) | on-device redaction rules |
 | Settings | hotkey rebind, theme, notifications, storage usage, privacy | — |
-| Sync | — | E2EE, multi-device, Drive/WebDAV/S3 |
+| Sync | Owner test draft: opt-in personal E2EE Google Drive, manual/background and whole-folder actions | WebDAV/S3, hosted production API, mobile viewer |
 | AI | — | summarize, translate, extract structured data, explain-error, snippet→code |
 
 ### 2.2 Snip types
 
 `text` · `code` · `link` · `color` · `image`
 
-Each gets a distinct accent color, used on badges, card rails, and filter chips. Color
-*means* a snip type — nothing else in the UI is allowed to be colorful.
+Each gets a distinct accent color, used on badges, filter chips, and a faint tint inside card previews.
+Type color identifies the content category. Source attribution may also display the
+source application's authentic mark in its original colors; that color identifies
+the application, not the snip type. These marks are bundled for offline use.
 
 ---
 
@@ -267,7 +269,7 @@ clipboard.Watch(ctx)                    event-driven on Windows · 1s poll macOS
   ↓ debounce 150ms + coalesce bursts   (Word fires 3–5 events per single copy)
   ↓ classify  MIME-aware:
   ↓          text/html · image/svg+xml · application/json · text/uri-list
-  ↓ transcode image → ≤1568px WebP q0.82   (10–20× saving, invisible to user)
+  ↓ test build: normalize image → ≤1568px PNG; before release: WebP q0.82
   ↓ hash     SHA-256 → content-addressed, dedupes across devices for free
   ↓ store    one transaction: snip + FTS row + asset
   ↓ emit     push to UI (live insert, no refetch)
@@ -458,11 +460,12 @@ It never sees the bytes. Any product claiming otherwise is lying. Design around 
 | | Enforcement | Honest? |
 |---|---|---|
 | **Free (BYO storage)** | Client-side soft cap, honor system | ✅ Fine — **our cost of abuse is exactly $0** |
-| **Paid** | Server-proxied blob upload to R2, so we *do* see sizes | ✅ Hard enforcement, achievable |
+| **Paid managed storage** | Server issues short-lived, scoped credentials for direct device ↔ object-store transfer; object-store usage is metered | ✅ Hard storage enforcement through provider usage, without proxying clipboard bytes |
 
 So the **hard** meters are the two the server can bill on without decrypting anything:
 **device count** and **retention window**. The byte ceiling is a client-side nudge on the
-free tier, and becomes hard the moment we proxy the paid tier's bytes.
+free tier. A paid managed-storage quota can be enforced through the storage provider's
+usage and scoped access, without routing user bytes through our server.
 
 ### 9.2 Tiers
 
@@ -477,7 +480,7 @@ free tier, and becomes hard the moment we proxy the paid tier's bytes.
 | AI actions | — | ✅ | ✅ |
 | Local semantic search | — | ✅ | ✅ |
 | SSO, audit log, retention policy | — | — | ✅ |
-| **Our cost** | **$0** | ~$0.015/GB-mo | ~$0.015/GB-mo |
+| **Our cost** | User bytes in their storage; control-plane costs remain | Storage, operations, control plane, support | Storage, operations, control plane, support |
 
 *Folder limits appear in the UI as a friendly free-tier affordance, but the enforced meters
 are devices + retention + bytes. Folder count is a poor proxy for value and cannot be
@@ -490,7 +493,8 @@ verified under E2EE.*
 2. **The compliance angle is where the B2B money is.** Clipboard history is a known DLP
    leak surface; people paste credentials and PII into chat constantly. "Shared clipboard
    vault with retention + immutable audit log" sells to security teams at 5–10× consumer ARPU.
-3. **Free-tier COGS of $0 is itself a sales argument** competitors cannot match.
+3. **User-owned storage avoids paying for their bytes.** Identity, operations,
+   support, and payment costs must still be measured before claiming a margin.
 
 ### 9.4 Technical moat
 
@@ -543,7 +547,7 @@ ground is **E2EE + local-first + compliance**, not "we sync clipboards."
 | Clipboard | `golang.design/x/clipboard` **v0.11.0** | cgo-dependent variants; polling watchers |
 | Tray | `gogpu/systray` v0.1.2 ⚠️ | `getlantern/systray` (requires cgo) |
 | Local DB | `modernc.org/sqlite` + FTS5 | `mattn/go-sqlite3` (cgo) |
-| Server DB | Postgres 16 + `pgx/v5` + **`sqlc`** + **Atlas** | GORM (runtime errors), ent (overkill) |
+| Server DB | Postgres 16 locally; Neon Postgres 18 in cloud development + `pgx/v5` + **`sqlc`** + **Atlas** | GORM (runtime errors), ent (overkill) |
 | HTTP | **`chi` v5** | Gin / Echo / Fiber — heavier, more opinions |
 | Crypto | `x/crypto/argon2`, `chacha20poly1305`, `ed25519` | — |
 | S3 | `aws-sdk-go-v2` (endpoint override) | per-vendor SDKs |
@@ -569,11 +573,11 @@ process and hosting the webview ourselves gives full control of the hotkey→UI 
 | Phase | Ships | Gate |
 |---|---|---|
 | **0** Foundation | Cleanup · `git init` · `go.work` · CI · Docker · `pkg/op` v1 | `task dev` up, migrations run, CI green |
-| **1** Agent core | Tray · hotkey · watcher · MIME classify · **Sensitive guard** · SQLite+FTS5 · popup shell · `localfs` adapter | `Win+V` offline on Windows; hotkey→visible <100ms |
+| **1** Agent core | Tray · hotkey · watcher · MIME classify · **Sensitive guard** · SQLite+FTS5 · popup shell · `localfs` adapter | Registered hotkey opens dock offline on Windows; hotkey→visible <100ms; test `Win+V` compatibility |
 | **2** Platform parity | macOS `.app` + `LSUIElement` · codesign + notarize · installers · auto-update | Signed builds from CI on both OSes |
 | **3** Sync | E2EE + recovery key · Ed25519 · LWW fold · head-pointer protocol · **Drive adapter** | 2 devices converge · offline-30-days works · **serverless** |
 | **4** SaaS | `api` (chi/sqlc/pgx/atlas) · auth/sessions/tokens · entitlements · **console** | Sign up → pair agent → sync |
-| **5** Revenue | Stripe · Free/Pro gates · paid enforcement via proxied R2 | Paid flow works end-to-end |
+| **5** Revenue | Validate pricing and unit costs · Stripe · Free/Pro gates · direct scoped R2 access | Paid flow works end-to-end without a server data path |
 | **6** Moat | WebDAV + user-S3 · local semantic search · AI actions · recipes | 50k snips, search <100ms, local |
 | **7** Teams | Orgs · shared vaults · audit log · retention · SSO | First design partner onboarded |
 
@@ -663,7 +667,7 @@ serve with zero restarts.
 | 3 | Next.js is the **cloud console only** — never the desktop app |
 | 4 | Server is a **control plane**, not a data plane; never proxy user data |
 | 5 | **Mandatory E2EE** (XChaCha20-Poly1305) + Ed25519 op signing |
-| 6 | **Freemium + Pro subscription + lifetime deal** ($4/mo · $39 lifetime · $8/user Teams) |
+| 6 | **Freemium + Pro + Teams pricing are hypotheses** ($4/mo · $39 lifetime · $8/user Teams were initial ideas). Validate willingness to pay and total unit costs before sale; revisit the lifetime offer before managed-storage access is sold. |
 | 7 | **Converters stay in TypeScript** initially; Go port deferred and not planned |
 | 8 | Free tier = **user's own storage** (Drive `appDataFolder` first) |
 | 9 | Adapter order: `localfs` (ph.1) → `drive` (ph.3) → `webdav` + `s3` (ph.3.5) |
@@ -672,15 +676,28 @@ serve with zero restarts.
 | 12 | Own our auth; no hosted-auth dependency |
 | 13 | Enforced free-tier meters are **devices + retention** (server-visible), not folders |
 | 14 | `packages/design-system/` shared by both UIs; pages are separate apps |
+| 15 | Desktop UI uses two independent embedded windows: a hotkey-triggered, borderless quick dock that can be dragged or snapped to the top or bottom of the screen, and a Dashboard with a themed custom titlebar. The dock stays a fixed size while browsing clips, so captures cannot move its controls; conversion temporarily expands that same dock on its current monitor and restores its exact prior rectangle when closed. The separate Dashboard gives organization enough room without changing the fast hotkey surface. The owner restored drag and top/bottom placement after testing the fixed top dock; the dock retains fixed dimensions while browsing so capture changes do not shift its controls. The light theme uses white and quiet neutrals, and the dark theme uses near-black charcoal surfaces without a purple cast, following the owner's October 2026 revision. Clip cards use one compact geometry with neutral surfaces and quiet 1px outlines in both themes. Category color is a hint in icons, tags, and faint preview tints; hover shadows are soft and restrained. The quick dock uses small neutral cards, faint preview tints, a quiet selection outline, and borderless icon actions for fast clipboard work. All UI type is Bricolage Grotesque — sidebar, headings, cards, dialogs — with a strict scale (section labels 13.5px/700, nav items 14px/550, card preview text regular 400, never semibold body copy) and no all-caps eyebrows or tags; the dashboard eyebrow reads "Snipwise / Dashboard" in normal case. Instrument Serif is unused pending a brand review. The SnipWise wordmark is locally bundled Bricolage Grotesque at 740 weight (neutral light ink in dark, theme ink in light), set on a clean outline-clipboard mark with a fixed square aspect so it never stretches. The brand mark is an outline clipboard that follows theme ink. Tailwind CSS is available globally in the embedded React app. The dashboard supports folders through a creation dialog, per-clip labels shown in card headers, a resizable sidebar, custom source/folder menus, and a detail panel shown only after card selection. Authentic source-app marks are bundled locally for offline display; future native capture metadata will identify the actual source app before a badge can claim it. The native agent shows a small, non-activating, content-free Windows notification after a guarded, committed capture or a guard-approved repeat of the newest stored clip when both windows are hidden; legacy tray balloons were not reliably visible in testing. The quick dock exposes only Pin on each card; Favorite uses a heart in the dock filter and actions menu, while Dashboard cards retain Pin and heart quick actions. Rename, Move, and Delete stay in clip menus. User-set names appear on each card and remain searchable. This preserves the `Win+V` habit and desktop offline behavior while giving organization and conversion room in the dashboard. Owner supplied visual and feature references and corrected the UI slices in October 2026. |
+| 16 | **Owner-approved sequence (2026-10-16): desktop habit → encrypted personal sync → paid convenience → teams.** All captures stay local and private by default. Future publication of a clip or folder to another person or shared vault requires a distinct user-initiated flow with a clear recipient, scope, and revocation path. Google Drive `appDataFolder` is for one user's devices, not team sharing. Test `Win+V` compatibility and use a configurable fallback where Windows reserves the chord. Pricing above is a hypothesis; validate demand and full costs before sale. `docs/PRODUCT-ENGINEERING-PLAN.md` records gates and sequencing. |
+| 17 | The Windows Phase 1 test build saves screenshot clipboard images as bounded PNG assets in the same SQLite transaction as the snip, with authenticated local preview and native clipboard restore. This is an interim implementation of §4.4: it makes capture functional without a new image codec in the portable CGO-free build. Replace PNG with ≤1568px WebP q0.82 and measure encoder latency and bundle size before release. The local loopback asset endpoint remains an agent-internal read path, never a cloud-server data path. |
+| 18 | The quick dock's native message loop remains resident when the user closes its window; only the explicit tray Quit command ends the agent. Dashboard Close destroys only the independent Dashboard WebView and message loop, so either window can stay open while the other closes. The process declares per-monitor DPI awareness before creating windows to avoid Windows bitmap scaling of text. The owner-supplied `snipwise.png` is the local source for the theme-colored UI mark and tray icon. A compact bottom-center, non-activating native toast with a short, soft bundled click reports guarded, committed captures and guard-approved repeats of the newest stored clip while both windows are hidden; repeats never create another row. A Windows clipboard-sequence reconciliation pass retries reads that another app temporarily blocks without bypassing the Sensitive check. The borderless Dashboard fills the monitor work area, preserving the taskbar. Dock conversion expands the existing dock to show the selected clip in place and restores its saved bounds on close, leaving the Dashboard untouched; native QR/image copy uses the authenticated local clipboard bridge. The dock filters All/Pinned/Favorites and folders, while both surfaces search labels through their search field. Pinned then favorite clips sort ahead of recent history. The rename action persists a bounded title in SQLite and updates local full-text search; image export runs in the existing TypeScript converter registry. These behaviors keep the hotkey path offline, the windows independent, and capture feedback free of clipboard content. |
+
+| 19 | Device-local preferences are stored in the agent's SQLite database: light/dark/system theme, a validated global hotkey, history retention, and start-at-login. The Windows hotkey is changed on its owning message-loop thread and the previous binding survives a failed claim. Start-at-login uses the current user's `Run` entry with a hidden dock, never a service. Automatic history cleanup defaults to Never; 1 month, 6 months, and 1 year remove expired ordinary clips and orphan image assets at selection, startup, and daily, while pinned and favorite clips remain. This keeps the default lossless and local-first, preserves the user's explicit keeps, and makes capture available when the windows are closed. The dock snaps within its current monitor work area and the Dashboard uses borderless work-area sizing to avoid a taskbar-covering window. |
+
+| 20 | **Supaste-parity sequencing (2026-10-18, owner-approved):** build order is drag-out quick access (images first) → find-by-app/type source capture → folder/category completion; then a proposed (not yet approved) Win+V first-run history import. Native drag-out is implemented as a host-initiated OLE drag source behind `agent/internal/platform/` because WebView2 offers no compliant content drag-out. Inline text shortcuts (`;trigger`) are **deferred out of the beta**: they require a global keyboard hook, which the product plan's avoid-list excludes; a design document with secure-field abstention, kill switch, and zero keystroke logging must be owner-approved before any hook code, and that approval amends the avoid-list and this log in the same change. The companion plan lives in `docs/SUPASTE-PARITY-PLAN.md`; `docs/firstplan_supaste.md` is superseded for the rows this plan implements. |
+| 21 | **Drag-out rollback after owner testing (2026-10-18):** the host OLE path from row 20 prevented drag previews and external drops on the owner's Windows setup, despite COM unit tests. Restore the browser `draggable` card path used by the earlier working portable build on both dock and dashboard. Image drags offer the saved PNG file and an HTML image; receiving apps may choose a filename, a file import, or rendered content. The OLE implementation remains isolated behind `agent/internal/platform/` but is not invoked by the UI until a real window-to-app drag test proves it works. This prioritizes the owner's verified ability to drag every clip over an unverified native preview. |
+| 22 | **Neon control-plane development database (2026-10-24, owner-approved):** use the `SnipWise` Neon project in Singapore for Postgres metadata, with migrations applied to an isolated `development` branch. The owner chose to keep the project on Postgres 18 after creation; local Docker remains Postgres 16. Test migrations and API behavior on both versions before choosing the production major version. SnipWise still owns auth, and user clipboard bytes still travel only through E2EE device-to-storage sync; Neon Auth, Object Storage, Functions, and the Data API are not part of this decision. See `docs/NEON-SETUP.md`. |
+| 23 | **Windows sync test draft (2026-10-25, owner-approved):** bring account login, personal Google Drive sync, and the draggable pixel companion into the first Windows test bundle. The SnipWise Go API owns password sessions and device registration in Neon Postgres; device enrollment requires a 24-word recovery phrase and signed proof, so password login alone cannot recover the vault. The agent stores device secrets and Google tokens in Windows Credential Manager and sends signed, XChaCha20-Poly1305-encrypted ops and image blobs directly to the user's Drive `appDataFolder`. Folder changes and labels extend the shared `pkg/op` canonical format; old seven-field snip ops remain readable. Sync is opt-in, manual or background, with explicit entire-library and whole-folder actions. The pal runs in the interactive user's session, reacts only after guarded capture, and its toast has no clip content. These additions preserve offline capture and the server's control-plane boundary. The local API and Neon `development` branch are for owner testing; public hosting and live Drive consent remain release gates. See `docs/SYNC-PROTOCOL.md` and `docs/WINDOWS-TEST-BUILD.md`. |
+| 24 | **One Google browser consent for test login and Drive (2026-10-25):** request `openid email drive.appdata` through the existing Desktop OAuth client. The agent gives only the Google ID token to the Go control plane, which validates it and maps the stable Google subject to a SnipWise user; Google's Drive refresh token stays in Windows Credential Manager. New vaults still require a locally generated recovery phrase. An already signed-in, registered password account may connect Drive through a Google browser consent; the API requires the matching verified email and a recovery-key signature before linking it to that vault. The Desktop OAuth client secret stays in the user's protected Windows profile and out of the bundle. SnipWise still owns sessions, device enrollment, and entitlements. This avoids migrating the already working Go auth service to Neon Managed Better Auth solely for social sign-in while preserving the control-plane and E2EE boundaries. Revisit a managed identity provider when the public multi-platform API is designed. |
+| 25 | **Drag-out, verified with real mouse input (2026-10-25):** Text, code, colors and links leave the dock and Dashboard as browser drags. Images use a native drag handle: when the pointer rests on an image preview, the page asks the host to place a nearly invisible, topmost layered window over it, so the press lands on a window SnipWise owns and DoDragDrop runs the normal Windows loop with PNG, DIB/DIBV5 and a real `.png` file (`CF_HDROP`, named after the clip). A press that does not move is handed back to the page as a click or double-click. A real drag from both surfaces delivered exactly one `image/png` file to an Edge page and a file to Explorer; browser-only `DownloadURL` drags never reached web pages. Three bugs had kept the OLE source from ever working and are now covered by tests: a wrong `IID_IDataObject`, DRAGDROP result codes shifted by one (GiveFeedback's 'default cursors' answer read as 'drop', ending every drag on its first poll), and a `CF_HDROP` list that was not double-null terminated. *Paste on pick:* opening the dock records the app in front; Enter or a double-click restores the clip through the guarded path, refocuses that app and sends Ctrl+V, like Win+V (device setting `paste_on_pick`, schema v8, default on). *Black Dashboard:* WebView2 starts with `--disable-features=CalculateNativeWinOcclusion`, because Chromium judged the Dashboard covered when the pal's layered window closed. *Notices and pal:* the pal speaks a content-free notice on every guarded capture (the bottom toast is the fallback when the pal is off and the windows are hidden), shows pixel emotes (sparkle on save, '!' on an already-saved copy, a heart on click, z's when idle), and rests wherever it is dropped: near the top it hangs on a string as long as the drop depth (18–220 DIPs), near the bottom it sits, elsewhere it floats. Placements are stored as `sit:`/`hang:`/`free:` strings; the old corner names stay valid. |
+| 26 | **Beta product shape (2026-10-25):** (a) *UI:* the owner rejected a Segoe-based redesign, so the earlier interface is kept (Bricolage Grotesque, layout, card buttons, dock). Only its look changed, after the owner's reference: grid cards are a white face resting on a pastel base in the clip-type color, with pill labels and the saved time on the base; the redundant eyebrow and sidebar blurb are gone and scrollbars are thin. (b) *Sync everywhere:* sync runs for the library (title-bar pill with last sync, pending count and failures), one folder, or one clip (card menu and detail panel); a clip run also uploads its folder. `GET /v1/sync/status` drives the pill. No server data path is added. (c) *Shipping:* release builds bake the hosted API URL and Google Desktop OAuth client in with `-ldflags -X` (`scripts/package-windows-release.sh`); the bundled local API starts only for a loopback API URL. The API honours `PORT`, rate-limits unauthenticated auth routes per client, trusts a client-IP header only when configured, and its readiness check fails with the missing tables when migrations were not applied, so the app shows that instead of 'account unavailable'. (d) *Migrations apply themselves:* Atlas still authors and checks migrations in `infra/atlas/migrations`, but the API embeds byte-identical copies (a test enforces it) and applies pending ones at startup under a Postgres advisory lock, recording them in `snipwise_schema_migrations` and adopting any Atlas history; `SNIPWISE_AUTO_MIGRATE=0` turns this off. The agent supervises the bundled local API (starts it and restarts it within a minute if it stops), so after first-time setup the test build runs from `SnipWise.exe` alone. See `docs/SHIPPING.md`. |
 
 ### 14.2 Deferred — open questions
 
 | # | Question | Blocked on |
 |---|---|---|
-| 1 | **Popup visual design direction** | Owner to share visual references |
-| 2 | Web console page designs | After design direction is set |
-| 3 | Whether converters ever move to Go | Only if UI latency becomes a measured problem |
-| 4 | Which AI provider(s) for the action layer, and BYO-key UX | Phase 6 |
+| 1 | Web console page designs | After desktop design system settles |
+| 2 | Whether converters ever move to Go | Only if UI latency becomes a measured problem |
+| 3 | Which AI provider(s) for the action layer, and BYO-key UX | Phase 6 |
 
 ### 14.3 Rejected — with reasons, so nobody re-litigates
 

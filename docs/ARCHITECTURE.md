@@ -17,7 +17,8 @@ is only a map to the parts of it you probably want.
 | Why the server is not a data plane | [`PROJECT.md` §4.2](../PROJECT.md#42-the-decision-everything-follows-from) |
 | How sync works | [`PROJECT.md` §5 — Sync Protocol](../PROJECT.md#5-sync-protocol) |
 | The exact op wire format | [`pkg/op/canonical.go`](../../pkg/op/canonical.go) header comment |
-| Database schema | [`infra/atlas/schema.sql`](../atlas/schema.sql) |
+| Server database schema | [`infra/atlas/schema.sql`](../infra/atlas/schema.sql) |
+| Local capture and SQLite | [`docs/LOCAL-FIRST.md`](LOCAL-FIRST.md) |
 | Current phase and roadmap | [`PROJECT.md` §12 — Roadmap](../PROJECT.md#12-roadmap) |
 | Which decisions are open | [`PROJECT.md` §14.2 — Deferred](../PROJECT.md#142-deferred--open-questions) |
 

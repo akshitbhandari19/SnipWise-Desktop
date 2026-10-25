@@ -95,8 +95,9 @@ func (s Stamp) After(other Stamp) bool {
 
 // entity is the merged per-snip state held by a State.
 type entity struct {
-	fields Fields
-	stamps map[Field]Stamp
+	isFolder bool
+	fields   Fields
+	stamps   map[Field]Stamp
 	// author records which op last won each field, so a conflict can name both
 	// sides instead of just the incoming one.
 	author map[Field]ulid.ULID
@@ -169,6 +170,11 @@ func (s *State) Apply(o Op) error {
 		}
 		s.entities[o.Entity] = e
 	}
+	isFolderOp := o.Kind >= KindFolderCreate
+	if ok && e.isFolder != isFolderOp {
+		return fmt.Errorf("op: entity %s changes type", o.Entity)
+	}
+	e.isFolder = isFolderOp
 
 	candidate := Stamp{Lamport: o.Lamport, Device: o.DeviceID}
 
@@ -204,7 +210,7 @@ func (s *State) Apply(o Op) error {
 		}
 	}
 
-	if o.Kind == KindCreate {
+	if o.Kind == KindCreate || o.Kind == KindFolderCreate {
 		if e.createdAt.IsZero() || o.Time().Before(e.createdAt) {
 			e.createdAt = o.Time()
 		}
@@ -289,6 +295,9 @@ func (s *State) Len() int { return len(s.entities) }
 func (s *State) Snips() []snipmodel.Snip {
 	out := make([]snipmodel.Snip, 0, len(s.entities))
 	for id, e := range s.entities {
+		if e.isFolder {
+			continue
+		}
 		snip := snipmodel.Snip{
 			ID:        id,
 			CreatedAt: e.createdAt,
@@ -313,6 +322,30 @@ func (s *State) Snips() []snipmodel.Snip {
 		return out[i].CreatedAt.After(out[j].CreatedAt)
 	})
 	return out
+}
+
+// Folders materializes signed folder metadata so a selected folder can be
+// restored with its clips on a fresh device.
+func (s *State) Folders() []snipmodel.Folder {
+	out := make([]snipmodel.Folder, 0)
+	for id, e := range s.entities {
+		if !e.isFolder {
+			continue
+		}
+		out = append(out, snipmodel.Folder{ID: id, Name: deref(e.fields.Title), ParentID: e.fields.FolderID,
+			Deleted: derefBool(e.fields.Deleted), CreatedAt: e.createdAt, UpdatedAt: e.updatedAt})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID.String() < out[j].ID.String() })
+	return out
+}
+
+// Labels returns the winning encrypted label-list field for a clip.
+func (s *State) Labels(id uuid.UUID) (string, bool) {
+	e, ok := s.entities[id]
+	if !ok || e.isFolder || e.fields.Labels == nil {
+		return "", false
+	}
+	return *e.fields.Labels, true
 }
 
 // VisibleSnips returns only snips that are not tombstoned, which is what a

@@ -109,6 +109,8 @@ func (o Op) CanonicalBytes() []byte {
 			buf = appendBounded(buf, v.(bool))
 		case FieldDeleted:
 			buf = appendBounded(buf, v.(bool))
+		case FieldLabels:
+			buf = appendString(buf, v.(string), scratch[:])
 		}
 	}
 
@@ -256,6 +258,13 @@ func (f *Fields) decodeField(field Field, b []byte) ([]byte, error) {
 			return nil, err
 		}
 		f.Deleted = &v
+		return rest, nil
+	case FieldLabels:
+		s, rest, err := readString(b)
+		if err != nil {
+			return nil, err
+		}
+		f.Labels = &s
 		return rest, nil
 
 	default:

@@ -33,23 +33,29 @@ import (
 type Kind uint8
 
 const (
-	KindUnknown Kind = 0
-	KindCreate  Kind = 1
-	KindEdit    Kind = 2
-	KindTrash   Kind = 3
-	KindPin     Kind = 4
-	KindMove    Kind = 5
-	KindRename  Kind = 6
+	KindUnknown      Kind = 0
+	KindCreate       Kind = 1
+	KindEdit         Kind = 2
+	KindTrash        Kind = 3
+	KindPin          Kind = 4
+	KindMove         Kind = 5
+	KindRename       Kind = 6
+	KindFolderCreate Kind = 7
+	KindFolderRename Kind = 8
+	KindFolderTrash  Kind = 9
 )
 
 var kindNames = map[Kind]string{
-	KindUnknown: "unknown",
-	KindCreate:  "create",
-	KindEdit:    "edit",
-	KindTrash:   "trash",
-	KindPin:     "pin",
-	KindMove:    "move",
-	KindRename:  "rename",
+	KindUnknown:      "unknown",
+	KindCreate:       "create",
+	KindEdit:         "edit",
+	KindTrash:        "trash",
+	KindPin:          "pin",
+	KindMove:         "move",
+	KindRename:       "rename",
+	KindFolderCreate: "folder_create",
+	KindFolderRename: "folder_rename",
+	KindFolderTrash:  "folder_trash",
 }
 
 func (k Kind) String() string {
@@ -60,7 +66,7 @@ func (k Kind) String() string {
 }
 
 // Valid reports whether k is a known, non-zero intent.
-func (k Kind) Valid() bool { return k >= KindCreate && k <= KindRename }
+func (k Kind) Valid() bool { return k >= KindCreate && k <= KindFolderTrash }
 
 // Field identifies one mergeable attribute of a snip. Values are stable wire
 // encodings and must never be reused.
@@ -74,6 +80,7 @@ const (
 	FieldPinned
 	FieldFavorite
 	FieldDeleted
+	FieldLabels
 )
 
 // fieldName is used in error messages and in the human-readable op dump.
@@ -85,6 +92,7 @@ var fieldName = map[Field]string{
 	FieldPinned:   "pinned",
 	FieldFavorite: "favorite",
 	FieldDeleted:  "deleted",
+	FieldLabels:   "labels",
 }
 
 func (f Field) String() string {
@@ -108,6 +116,7 @@ type Fields struct {
 	Pinned   *bool
 	Favorite *bool
 	Deleted  *bool
+	Labels   *string // canonical JSON string array; app metadata stays encrypted
 }
 
 // fieldSeq is the canonical field order used by the encoder.
@@ -124,6 +133,7 @@ var fieldSeq = []Field{
 	FieldPinned,
 	FieldFavorite,
 	FieldDeleted,
+	FieldLabels,
 }
 
 // FieldOrder returns the canonical encoding order. Exported for tests and for
@@ -160,6 +170,10 @@ func (f Fields) Get(field Field) (any, bool) {
 	case FieldDeleted:
 		if f.Deleted != nil {
 			return *f.Deleted, true
+		}
+	case FieldLabels:
+		if f.Labels != nil {
+			return *f.Labels, true
 		}
 	}
 	return nil, false
@@ -210,6 +224,12 @@ func (f *Fields) Set(field Field, v any) error {
 			return fmt.Errorf("field %s: want bool, got %T", field, v)
 		}
 		f.Deleted = &b
+	case FieldLabels:
+		s, ok := v.(string)
+		if !ok {
+			return fmt.Errorf("field %s: want string, got %T", field, v)
+		}
+		f.Labels = &s
 	default:
 		return fmt.Errorf("unknown field %d", uint8(field))
 	}
@@ -310,6 +330,18 @@ func (o Op) Validate() error {
 	}
 	if set == 0 {
 		return ErrNoFields
+	}
+	if o.Kind >= KindFolderCreate {
+		if o.Fields.Content != nil || o.Fields.Type != nil || o.Fields.Pinned != nil || o.Fields.Favorite != nil || o.Fields.Labels != nil || o.BlobRef != "" {
+			return errors.New("op: folder operation contains clip fields")
+		}
+		if o.Kind == KindFolderTrash {
+			if o.Fields.Deleted == nil || !*o.Fields.Deleted || set != 1 {
+				return ErrStampedFields
+			}
+		} else if o.Fields.Title == nil || *o.Fields.Title == "" {
+			return errors.New("op: folder operation requires a name")
+		}
 	}
 
 	// A tombstone that also sets content is ambiguous: it would resurrect the

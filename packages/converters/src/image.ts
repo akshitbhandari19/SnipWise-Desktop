@@ -3,9 +3,7 @@
  *
  * Unlike the other categories, image conversions don't transform text —
  * they re-encode the snip's image asset to PNG / JPG / WebP and trigger a
- * download. The actual file write happens through a Tauri command (so we can
- * write outside the browser sandbox); this module just produces the data URL
- * the frontend hands to that command.
+ * download. The embedded WebView2 frontend downloads the resulting data URL.
  *
  * Format support note: WebP/JPG encoding depends on the platform's canvas
  * implementation. PNG is universally available.
@@ -23,7 +21,7 @@ export interface ImageExportResult {
 }
 
 /**
- * Re-encode a source image data URL into the requested format using a
+ * Re-encode a source image URL into the requested format using a
  * detached <canvas>. Returns the new data URL + metadata.
  */
 export async function exportImage(
@@ -55,6 +53,9 @@ export async function exportImage(
   const mimeType = format === "png" ? "image/png" : format === "jpeg" ? "image/jpeg" : "image/webp";
   const ext = format === "png" ? "png" : format === "jpeg" ? "jpg" : "webp";
   const dataUrl = canvas.toDataURL(mimeType, quality);
+	if (!dataUrl.startsWith(`data:${mimeType};`)) {
+		throw new Error(`${format.toUpperCase()} export is unavailable in this WebView.`);
+	}
 
   return { dataUrl, ext, mimeType };
 }

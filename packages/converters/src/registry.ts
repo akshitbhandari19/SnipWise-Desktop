@@ -44,6 +44,7 @@ import {
   complementary,
   analogous,
 } from "./color.js";
+import { exportImage } from "./image.js";
 
 /** Categories shown as section headings in the conversion panel. */
 export type ConversionCategory =
@@ -146,12 +147,11 @@ export const CONVERSIONS: ConversionDef[] = [
   { id: "color.analogous", label: "Analogous", category: "Color", appliesTo: ["color"], run: analogous },
 
   // ---- Image ----
-  // Image conversions are special: they don't transform text, they export the
-  // snip's image asset to a chosen format. The frontend calls exportImage()
-  // directly (not via this registry) because it needs a binary input.
-  { id: "image.export-png", label: "Download PNG", category: "Image", appliesTo: ["image"], run: () => "" },
-  { id: "image.export-jpg", label: "Download JPG", category: "Image", appliesTo: ["image"], run: () => "" },
-  { id: "image.export-webp", label: "Download WebP", category: "Image", appliesTo: ["image"], run: () => "" },
+  // The input is the agent's authenticated image asset URL. Every registry
+  // entry now performs its conversion rather than displaying a placeholder.
+  { id: "image.export-png", label: "Export PNG", category: "Image", appliesTo: ["image"], run: async (url) => (await exportImage(url, "png")).dataUrl },
+  { id: "image.export-jpg", label: "Export JPG", category: "Image", appliesTo: ["image"], run: async (url) => (await exportImage(url, "jpeg")).dataUrl },
+  { id: "image.export-webp", label: "Export WebP", category: "Image", appliesTo: ["image"], run: async (url) => (await exportImage(url, "webp")).dataUrl },
 ];
 
 /** Convenience: list conversions available for a given snip type. */

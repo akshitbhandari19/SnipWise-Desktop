@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"sync"
 
+	"github.com/google/uuid"
 	"github.com/snipwise/agent/internal/platform"
 )
 
@@ -39,13 +40,62 @@ type Config struct {
 
 // App is the agent's top-level lifecycle.
 type App struct {
-	cfg    Config
-	log    *slog.Logger
-	tray   platform.Tray
-	hotkey platform.Hotkey
+	cfg      Config
+	log      *slog.Logger
+	tray     platform.Tray
+	hotkey   platform.Hotkey
+	capture  CaptureRunner
+	restorer SnipRestorer
 
 	mu      sync.Mutex
 	running bool
+	// Window visibility is updated by the native webview host. A stored snip
+	// may have arrived while either window is in use; in that case the UI's
+	// live insert is the feedback, rather than a system notification.
+	windowsVisible    map[platform.WindowKind]bool
+	copyToastsEnabled bool
+}
+
+// CaptureRunner is the local capture loop. It owns no tray or webview calls;
+// the app is told only when a guarded transaction has committed.
+type CaptureRunner interface{ Run(context.Context) error }
+
+// SnipRestorer writes a selected local snip through the native clipboard
+// adapter. It is called by the future IPC bridge without touching the server.
+type SnipRestorer interface {
+	Restore(context.Context, uuid.UUID) error
+}
+
+// SetCaptureRunner wires capture before Run. It cannot be swapped while the
+// agent is running, which avoids losing an in-flight clipboard event.
+func (a *App) SetCaptureRunner(r CaptureRunner) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.running {
+		return errors.New("app: cannot change capture while running")
+	}
+	a.capture = r
+	return nil
+}
+
+func (a *App) SetSnipRestorer(r SnipRestorer) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.running {
+		return errors.New("app: cannot change restorer while running")
+	}
+	a.restorer = r
+	return nil
+}
+
+func (a *App) RestoreSnip(ctx context.Context, id uuid.UUID) error {
+	a.mu.Lock()
+	restorer := a.restorer
+	a.mu.Unlock()
+	if restorer == nil {
+		return errors.New("app: snip restorer is not configured")
+	}
+	return restorer.Restore(ctx, id)
 }
 
 // New builds an App. tray and hotkey may be nil, in which case Run will start
@@ -54,7 +104,11 @@ func New(cfg Config, log *slog.Logger, tray platform.Tray, hotkey platform.Hotke
 	if log == nil {
 		log = slog.Default()
 	}
-	return &App{cfg: cfg, log: log, tray: tray, hotkey: hotkey}
+	return &App{
+		cfg: cfg, log: log, tray: tray, hotkey: hotkey,
+		windowsVisible:    make(map[platform.WindowKind]bool),
+		copyToastsEnabled: true,
+	}
 }
 
 // Run blocks until ctx is canceled or the user quits from the tray.
@@ -97,6 +151,13 @@ func (a *App) Run(ctx context.Context) error {
 	}
 
 	quit := a.waitForQuit(ctx)
+	captureCtx, cancelCapture := context.WithCancel(ctx)
+	defer cancelCapture()
+	var captureDone chan error
+	if a.capture != nil {
+		captureDone = make(chan error, 1)
+		go func() { captureDone <- a.capture.Run(captureCtx) }()
+	}
 	if a.hotkey != nil {
 		// Phase 1 wires Win+V / Cmd+Shift+V here. The chord must not be
 		// registered until the tray is up, so this stays after the Show call.
@@ -104,11 +165,26 @@ func (a *App) Run(ctx context.Context) error {
 	}
 
 	a.log.Info("snipwise agent running; press the tray icon to quit")
+	captureExited := false
 	select {
 	case <-ctx.Done():
 		a.log.Info("context canceled, shutting down")
 	case <-quit:
 		a.log.Info("quit requested from tray")
+	case err := <-captureDone:
+		captureExited = true
+		if err == nil && ctx.Err() == nil {
+			return errors.New("app: capture stopped unexpectedly")
+		}
+		if err != nil && !errors.Is(err, context.Canceled) {
+			return err
+		}
+	}
+	cancelCapture()
+	if captureDone != nil && !captureExited {
+		if err := <-captureDone; err != nil && !errors.Is(err, context.Canceled) {
+			return err
+		}
 	}
 
 	if a.hotkey != nil {

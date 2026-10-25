@@ -13,9 +13,28 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"syscall"
+	"time"
 
+	"github.com/google/uuid"
+	"github.com/snipwise/agent/internal/account"
 	"github.com/snipwise/agent/internal/app"
+	"github.com/snipwise/agent/internal/clipboard"
+	"github.com/snipwise/agent/internal/cloud"
+	"github.com/snipwise/agent/internal/driveauth"
+	"github.com/snipwise/agent/internal/ipc"
+	"github.com/snipwise/agent/internal/platform"
+	"github.com/snipwise/agent/internal/platform/bootapi"
+	"github.com/snipwise/agent/internal/platform/browser"
+	nativeclipboard "github.com/snipwise/agent/internal/platform/clipboard"
+	"github.com/snipwise/agent/internal/platform/desktop"
+	"github.com/snipwise/agent/internal/platform/paths"
+	"github.com/snipwise/agent/internal/platform/secrets"
+	"github.com/snipwise/agent/internal/store"
+	"github.com/snipwise/pkg/snipmodel"
 )
 
 func main() {
@@ -29,21 +48,281 @@ func main() {
 }
 
 func run() error {
-	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
-		// Capture-path chatter is Debug and must not be on by default: the
-		// watcher fires constantly and would drown everything else.
-		Level: slog.LevelInfo,
-	}))
+	desktop.EnableDPIAwareness()
+	// Capture-path chatter is Debug and must not be on by default: the
+	// watcher fires constantly and would drown everything else. The file
+	// stream keeps field failures analyzable; GUI builds have no stderr.
+	diag, diagErr := (paths.Local{}).DiagnosticsLog()
+	logFile := diagnosticsSink(diag, diagErr)
+	if diag != nil {
+		defer diag.Close()
+	}
+	log := slog.New(newMultiHandler(os.Stderr, logFile, slog.LevelInfo))
+	slog.SetDefault(log)
 
 	// SIGINT/SIGTERM cancel the context so Run can release hotkeys and flush
 	// the op log before exiting. os.Exit in a signal handler would skip that.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	a := app.New(app.Config{}, log, nil, nil)
+	dbPath, err := (paths.Local{}).DatabasePath()
+	if err != nil {
+		return err
+	}
+	localStore, err := store.Open(ctx, dbPath)
+	if err != nil {
+		return err
+	}
+	defer localStore.Close()
+	clip, err := nativeclipboard.New()
+	if err != nil {
+		return fmt.Errorf("initialize session clipboard: %w", err)
+	}
+	var a *app.App
+	host := desktop.New(func(kind platform.WindowKind, visible bool) {
+		if a != nil {
+			a.SetWindowVisible(kind, visible)
+		}
+	})
+	a = app.New(app.Config{}, log, host, nil)
+	processor := clipboard.NewProcessor(clip, localStore, func(kind snipmodel.SnipType) {
+		a.OnSnipStored(kind)
+		host.NotifyCapture()
+	})
+	processor.SetOnRepeat(a.OnRecognizedCopy)
+	if err := a.SetCaptureRunner(processor); err != nil {
+		return err
+	}
+	if err := a.SetSnipRestorer(clipboard.NewRestorer(clip, localStore)); err != nil {
+		return err
+	}
+	if runtime.GOOS == "windows" {
+		return runDesktop(ctx, a, host, localStore, clip)
+	}
 	if err := a.Run(ctx); err != nil && !isExpectedShutdown(err) {
 		log.Error("agent exited with an error", slog.Any("err", err))
 		return err
+	}
+	return nil
+}
+
+func runDesktop(ctx context.Context, a *app.App, host *desktop.Host, localStore *store.Store, clip platform.Clipboard) error {
+	settings, err := localStore.GetSettings(ctx)
+	if err != nil {
+		return err
+	}
+	host.SetPreferredShortcut(settings.Shortcut)
+	host.SetMascot(settings.MascotEnabled, settings.MascotCorner)
+	host.SetSoundEnabled(settings.SoundEnabled)
+	host.SetMascotCornerHandler(func(corner string) {
+		current, err := localStore.GetSettings(context.Background())
+		if err != nil {
+			slog.Warn("could not read mascot settings", slog.Any("err", err))
+			return
+		}
+		current.MascotCorner = corner
+		if err := localStore.SaveSettings(context.Background(), current); err != nil {
+			slog.Warn("could not save mascot position", slog.Any("err", err))
+		}
+	})
+	for _, arg := range os.Args[1:] {
+		if arg == "--background" {
+			host.SetStartHidden(true)
+			break
+		}
+	}
+	if err := desktop.ConfigureStartup(settings.StartAtLogin); err != nil {
+		slog.Warn("could not configure start at login", slog.Any("err", err))
+	}
+	cleanup := func() {
+		current, err := localStore.GetSettings(ctx)
+		if err != nil {
+			slog.Warn("could not read cleanup setting", slog.Any("err", err))
+			return
+		}
+		if _, err := localStore.CleanupHistory(ctx, current.Retention, time.Now().UTC()); err != nil {
+			slog.Warn("history cleanup failed", slog.Any("err", err))
+		}
+	}
+	cleanup()
+	go func() {
+		ticker := time.NewTicker(24 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				cleanup()
+			}
+		}
+	}()
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	webRoot := filepath.Join(filepath.Dir(executable), "www")
+	bridge, err := ipc.New(localStore, a, webRoot, host.HideWindow)
+	if err != nil {
+		return err
+	}
+	bridge.SetOpenDashboard(host.OpenDashboard)
+	bridge.SetOpenConversion(host.OpenConversion)
+	bridge.SetImageWriter(func(ctx context.Context, png []byte) error {
+		_, err := clip.WriteImage(ctx, png)
+		return err
+	})
+	bridge.SetTextWriter(func(ctx context.Context, value string) error {
+		_, err := clip.WriteText(ctx, value)
+		return err
+	})
+	bridge.SetOpenShelf(host.ShowShelf)
+	bridge.SetDockControls(host.BeginDockDrag, host.MoveDockDrag, host.EndDockDrag, host.PlaceDock)
+	bridge.SetDashboardControls(host.DashboardAction)
+	bridge.SetConversionControls(host.ConversionAction)
+	// dragPayload reads one clip for a native drag; the clipboard is never touched.
+	dragPayload := func(id uuid.UUID) (platform.DragPayload, error) {
+		snip, err := localStore.GetSnip(ctx, id)
+		if err != nil {
+			return platform.DragPayload{}, err
+		}
+		payload := platform.DragPayload{Kind: platform.DragText, Text: snip.Content, FileName: snip.Title}
+		switch snip.Type {
+		case snipmodel.SnipTypeImage:
+			png, err := localStore.GetImageAsset(ctx, id)
+			if err != nil {
+				return platform.DragPayload{}, err
+			}
+			payload = platform.DragPayload{Kind: platform.DragImage, PNG: png, FileName: snip.Title}
+		case snipmodel.SnipTypeLink:
+			payload = platform.DragPayload{Kind: platform.DragLink, Text: snip.Content}
+		}
+		return payload, nil
+	}
+	bridge.SetSnipDrag(func(id uuid.UUID, surface string) error {
+		payload, err := dragPayload(id)
+		if err != nil {
+			return err
+		}
+		if surface == "dashboard" {
+			payload.InternalID = id.String()
+		}
+		return host.BeginSnipDrag(payload, surface)
+	})
+	bridge.SetDragHandle(host.ShowDragHandle, host.HideDragHandle)
+	bridge.SetPaste(host.PasteIntoPrevious)
+	host.SetDragHandle(func(id string) (platform.DragPayload, error) {
+		parsed, err := uuid.Parse(id)
+		if err != nil {
+			return platform.DragPayload{}, err
+		}
+		return dragPayload(parsed)
+	}, func(surface, id string, double bool) {
+		host.Emit(surface, "snipwise-handle-click", map[string]any{"id": id, "double": double})
+	})
+	bridge.SetSettingsControls(host.SetShortcut, host.Shortcut, desktop.ConfigureStartup)
+	bridge.SetMascotControls(host.SetMascot)
+	bridge.SetSoundControl(host.SetSoundEnabled)
+	apiURL := controlPlaneURL()
+	accountClient, err := account.New(apiURL, secrets.Keyring{})
+	if err != nil {
+		return err
+	}
+	bridge.SetAccount(accountClient)
+	clientID, clientSecret := strings.TrimSpace(os.Getenv("SNIPWISE_GOOGLE_CLIENT_ID")), strings.TrimSpace(os.Getenv("SNIPWISE_GOOGLE_CLIENT_SECRET"))
+	if clientID == "" && clientSecret == "" {
+		clientID, clientSecret = releaseGoogleClientID, releaseGoogleClientSecret
+	}
+	if (clientID == "" || clientSecret == "") && usesLocalAPI(apiURL) {
+		storedID, storedSecret, err := (bootapi.LocalAPI{}).OAuthClient()
+		if err != nil {
+			slog.Warn("could not read Google test configuration", slog.Any("err", err))
+		} else {
+			if clientID == "" {
+				clientID = strings.TrimSpace(storedID)
+			}
+			if clientSecret == "" {
+				clientSecret = strings.TrimSpace(storedSecret)
+			}
+		}
+	}
+	drive := &driveauth.Connector{ClientID: clientID, ClientSecret: clientSecret, Secrets: secrets.Keyring{}, Browser: browser.System{}}
+	slog.Info("Google OAuth availability", slog.Bool("clientIDPresent", clientID != ""), slog.Bool("clientSecretPresent", clientSecret != ""))
+	bridge.SetDrive(drive)
+	cloudEngine := &cloud.Engine{Local: localStore, Account: accountClient, Drive: drive, OnChanged: host.NotifyLibraryChanged}
+	bridge.SetCloud(cloudEngine)
+	if err := bridge.Start(); err != nil {
+		return err
+	}
+	defer func() {
+		shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = bridge.Close(shutdown)
+	}()
+	agentCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if usesLocalAPI(apiURL) {
+		// Keep the bundled account API running: start it now and bring it
+		// back if it stops, so sign-in never needs the launcher again.
+		go func() {
+			ensure := func() {
+				if err := (bootapi.LocalAPI{}).Ensure(agentCtx); err != nil && !errors.Is(err, context.Canceled) {
+					slog.Warn("local account API unavailable", slog.Any("err", err))
+				}
+			}
+			ensure()
+			ticker := time.NewTicker(time.Minute)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-agentCtx.Done():
+					return
+				case <-ticker.C:
+					ensure()
+				}
+			}
+		}()
+	}
+	go func() {
+		attempt := func() {
+			preferences, err := localStore.GetSettings(agentCtx)
+			if err != nil || preferences.SyncMode != "automatic" {
+				return
+			}
+			status, err := accountClient.Status(agentCtx)
+			if err != nil || !status.SignedIn {
+				return
+			}
+			connected, err := drive.Connected(status.UserID)
+			if err != nil || !connected {
+				return
+			}
+			if _, err := cloudEngine.Run(agentCtx, cloud.Scope{}); err != nil {
+				slog.Warn("automatic sync will retry", slog.Any("err", err))
+			}
+		}
+		attempt()
+		ticker := time.NewTicker(90 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-agentCtx.Done():
+				return
+			case <-ticker.C:
+				attempt()
+			}
+		}
+	}()
+	agentDone := make(chan error, 1)
+	go func() { agentDone <- a.Run(agentCtx) }()
+	windowErr := host.Run(agentCtx, bridge.URL(), bridge.Token())
+	cancel()
+	agentErr := <-agentDone
+	if windowErr != nil && !isExpectedShutdown(windowErr) {
+		return windowErr
+	}
+	if agentErr != nil && !isExpectedShutdown(agentErr) {
+		return agentErr
 	}
 	return nil
 }

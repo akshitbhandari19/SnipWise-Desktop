@@ -13,18 +13,23 @@ encrypted sync into storage you own.
 
 ## What is built
 
-Phase 0 (foundation). There is no working clipboard capture yet.
+Phase 0 is complete. Phase 1 has a portable Windows test bundle with local
+capture, a dock, and a library connected to SQLite. It is not a signed release.
 
 | Piece | State |
 |---|---|
 | `pkg/op` | **Real.** Op format, deterministic canonical encoding, Ed25519 signing, per-field LWW merge, Lamport clocks, drop detection. 56 tests. |
 | `pkg/snipmodel` | **Real.** Domain types shared by the agent and the services. |
-| `agent/` | Skeleton. Tray/hotkey/webview interfaces defined; no implementations yet (phase 1). |
+| `agent/` | Session clipboard watcher for text, guarded 150 ms capture, local SQLite WAL + FTS5, folders, labels, restore, Windows tray, hotkey fallback, WebView2, and authenticated local IPC. Image assets remain Phase 1 work. |
+| `apps/agent-ui` | React quick shelf and library. Browser development mode uses sample clips; the packaged native app reads the local agent. |
 | `services/api` | Skeleton. `/healthz`, `/readyz`, `/version`. No product endpoints (phase 4). |
 | `services/worker` | Skeleton. Job supervisor, no jobs registered yet. |
 | `services/sync-gw` | Phase 3 placeholder. |
 | `packages/converters` | 31 converters, carried over from the previous implementation. 16 tests. |
 | `infra/` | Postgres 16 + Redis + MinIO compose, Dockerfiles, Atlas schema and initial migration. |
+
+See [the local-first implementation notes](docs/LOCAL-FIRST.md) for the exact
+capture boundary, supported formats, and remaining Phase 1 gates.
 
 ## Requirements
 
@@ -58,8 +63,15 @@ task lint       # golangci-lint + TypeScript typecheck
 task build      # build every Go module
 task migrate    # apply Atlas migrations
 task fmt        # gofmt the tree
+task bundle:windows  # portable Windows test ZIP
 task --list     # everything else
 ```
+
+To test the Windows desktop build, run `task bundle:windows` and extract
+`dist/SnipWise-Windows-Test.zip`. Keep `SnipWise.exe` next to `www/`, then
+launch it in your **desktop login session**. See
+[the test instructions](docs/WINDOWS-TEST-BUILD.md). Do not run it as a
+Windows Service.
 
 Go modules are listed explicitly in `Taskfile.yml` because the repository root is
 not itself a Go module. Adding a module means adding it there too.
@@ -70,8 +82,9 @@ not itself a Go module. Adding a module means adding it there too.
 agent/          desktop process (Go) — tray, hotkey, capture, sync, E2EE
 services/       control plane (Go) — api, worker, sync-gw
 pkg/            shared by agent and services — op format, domain model
-proto/          protobuf contracts for the *service* API (not for sync)
+proto/          protobuf contracts for the service API and local UI bridge
 packages/       TypeScript — converters, design system, generated client
+apps/agent-ui/   React webview UI — quick shelf and library
 infra/          compose, Dockerfiles, Atlas schema
 docs/           architecture map
 ```

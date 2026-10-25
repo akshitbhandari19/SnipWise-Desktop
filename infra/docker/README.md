@@ -1,26 +1,21 @@
-# Snipwise Docker Infrastructure
+# SnipWise cloud development stack
 
-## Quick start
+This Compose file runs the future **control plane** locally. The desktop agent
+runs in the user's login session, stores snips in local SQLite, and does not need
+these containers to capture or search clipboard history.
 
 ```bash
-# Start Postgres + Redis (default profile)
 docker compose -f infra/docker/docker-compose.yml up -d
-
-# Add Floci (local AWS emulation)
-docker compose -f infra/docker/docker-compose.yml --profile aws-local up -d
-
-# Stop everything
 docker compose -f infra/docker/docker-compose.yml down
 ```
 
-## Services
+| Service | Local port | Purpose |
+|---|---:|---|
+| API | 8080 | Account, entitlement, and device control plane |
+| Worker | — | Background control-plane jobs |
+| Postgres 16 | 5432 | Control-plane metadata |
+| Redis 7 | 6379 | Rebuildable cache and queue |
+| MinIO | 9000, 9001 | Local S3-compatible adapter testing |
 
-| Service | Port | Purpose |
-|---------|------|---------|
-| Postgres 16 | 5432 | Database for auth-service, sync-service |
-| Redis 7 | 6379 | Cache / queue backend |
-| Floci | 4566 | Local AWS emulation (optional, `aws-local` profile) |
-
-> These services are NOT required for the desktop app. The desktop app uses
-> SQLite locally and works fully offline. These containers exist for future
-> backend integration testing.
+Clipboard ops and blobs must never pass through the API or worker. See
+[`PROJECT.md` §4.2](../../PROJECT.md#42-the-decision-everything-follows-from).

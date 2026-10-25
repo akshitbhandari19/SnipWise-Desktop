@@ -37,9 +37,15 @@ npm-debug.log*
 # Tooling artifacts
 graphify-out/
 
+# Private working plans
+docs/firstplan_supaste.md
+
 # Editor / OS
 .vscode/*
 !.vscode/extensions.json
 .idea/
 .DS_Store
 Thumbs.db
+
+# Stray local builds in the repo root (bundles live in dist/)
+/*.exe

@@ -19,6 +19,7 @@ version: "3"
 # Adding a Go module means adding it here and to go.work. Nothing else.
 x-modules: &MODULES
   - ./pkg
+  - ./gen/go
   - ./agent
   - ./services/api
   - ./services/worker
@@ -189,9 +190,11 @@ tasks:
       - atlas migrate apply --dir "file://infra/atlas/migrations" --url "{{.DATABASE_URL}}"
 
   migrate:install:
-    desc: Install Atlas (run once; it is not vendored)
+    desc: Install Atlas CLI (Windows instructions in docs/NEON-SETUP.md)
     cmds:
-      - go install ariga.io/atlas/cmd/atlas@latest
+      # Atlas no longer supports `go install` for its CLI. Use its official,
+      # checksum-verified installer on Unix; Windows uses the published binary.
+      - '{{if eq OS "windows"}}echo "Install Atlas using docs/NEON-SETUP.md"{{else}}curl -sSf https://atlasgo.sh | sh -s -- -y{{end}}'
     silent: true
 
   migrate:diff:
@@ -244,3 +247,8 @@ tasks:
     desc: Build local installers for every platform
     cmds:
       - goreleaser release --snapshot --clean
+
+  bundle:windows:
+    desc: Package the private local-first Windows test app (portable ZIP)
+    cmds:
+      - bash scripts/package-windows.sh

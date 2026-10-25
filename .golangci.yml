@@ -29,6 +29,13 @@ linters:
       # nolint noise or a panic-on-decode path, and both are worse than the
       # "problem" being reported.
       check-type-assertions: false
+      # Win32 Proc.Call exposes GetLastError as a third return even when the
+      # first return reports success. The adapter checks each Win32 status
+      # where failure affects correctness; checking that third value would
+      # misreport stale thread-local errors as failures.
+      exclude-functions:
+        - '(*syscall.LazyProc).Call'
+        - '(*syscall.Proc).Call'
     errorlint:
       # Requires %w and errors.Is/As instead of == and string matching. The
       # sync and shutdown paths depend on error identity.

@@ -57,6 +57,56 @@ type MenuItem struct {
 	Accelerator string
 }
 
+// ClipboardData is an observed clipboard change. Sensitive and SelfWrite are
+// trusted flags supplied by the native adapter, never inferred from content.
+// In particular, the capture pipeline must reject Sensitive before hashing or
+// persisting Bytes.
+type ClipboardData struct {
+	MIME      string
+	Bytes     []byte
+	Sensitive bool
+	SelfWrite bool
+}
+
+// Clipboard is the agent's session-local clipboard boundary. Watch is native
+// event-driven on Windows. WriteText returns a channel fired when another app
+// later replaces the copy; the adapter also marks our write as SelfWrite so it
+// cannot loop back into capture.
+type Clipboard interface {
+	Watch(ctx context.Context) <-chan ClipboardData
+	WriteText(ctx context.Context, text string) (<-chan struct{}, error)
+	WriteImage(ctx context.Context, png []byte) (<-chan struct{}, error)
+}
+
+// DragPayload describes the content the agent asks the native drag source to
+// carry out of our windows. It is assembled from local store reads only; no
+// drag path ever touches the live clipboard, so no capture guard is involved.
+// PNG bytes are already downscaled at capture time.
+type DragPayload struct {
+	Kind DragKind
+	PNG  []byte // image payload
+	Text string // text, code, and color payloads; the link target for DragLink
+	// InternalID, when set, lets our own Dashboard accept the drop as a folder
+	// move. It is a clip identifier, never content.
+	InternalID string
+	// FileName names the temporary file image drops deliver (no extension).
+	FileName string
+}
+
+// DragKind selects which native clipboard formats the drag source offers.
+type DragKind uint8
+
+const (
+	DragText DragKind = iota + 1
+	DragImage
+	DragLink
+)
+
+// DataPaths resolves private local storage in the user's login profile.
+type DataPaths interface {
+	DatabasePath() (string, error)
+}
+
 // Hotkey is a system-wide keyboard shortcut.
 //
 // Registration must be global but scoped to the current user's session. The
@@ -206,7 +256,7 @@ type Webview interface {
 	Close() error
 }
 
-// WindowKind distinguishes the agent's two views, which have different
+// WindowKind distinguishes the agent's views, which have different
 // lifetimes and focus behavior.
 type WindowKind string
 

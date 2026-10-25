@@ -21,7 +21,8 @@ import (
 // Deps are the collaborators the HTTP layer needs. Passing an interface rather
 // than a concrete store keeps the handlers testable without a database.
 type Deps struct {
-	Log *slog.Logger
+	Log      *slog.Logger
+	Accounts *Accounts
 	// Readiness reports whether dependencies are usable. /readyz answers 503
 	// while this is false, which is what an orchestrator waits on; /healthz
 	// stays 200 as long as the process is alive.
@@ -74,6 +75,9 @@ func New(deps Deps) http.Handler {
 	r.Get("/version", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"version": deps.Version})
 	})
+	if deps.Accounts != nil {
+		deps.Accounts.mount(r)
+	}
 
 	// Phase 4 mounts the real surface here:
 	//   r.Route("/v1", func(r chi.Router) {

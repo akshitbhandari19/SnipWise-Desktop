@@ -13,10 +13,24 @@ CREATE TABLE users (
     email        TEXT        NOT NULL,
     -- Argon2id. Never a bare hash of the password, and never reversible.
     password_hash TEXT       NOT NULL,
+    -- A recovery-seed-derived Ed25519 key authorizes device enrollment.
+    -- The recovery seed and vault key never reach this database.
+    recovery_public_key BYTEA,
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
 
-    CONSTRAINT users_email_unique UNIQUE (email)
+    CONSTRAINT users_email_unique UNIQUE (email),
+    CONSTRAINT users_recovery_public_key_length CHECK (recovery_public_key IS NULL OR octet_length(recovery_public_key) = 32)
+);
+
+-- Google is an optional identity provider for the same SnipWise account.
+-- The stable Google subject, never the mutable email address, identifies it.
+-- Drive refresh tokens stay on the device and are not stored here.
+CREATE TABLE google_identities (
+    user_id     UUID PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+    subject     TEXT NOT NULL UNIQUE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT google_identities_subject_length CHECK (char_length(subject) BETWEEN 1 AND 255)
 );
 
 -- Refresh tokens are stored hashed and rotated on every use. A stolen database
@@ -49,12 +63,15 @@ CREATE TABLE devices (
     name         TEXT        NOT NULL,
     os           TEXT        NOT NULL,
     public_key   BYTEA       NOT NULL,
+    -- Signed by the account's recovery key over user/device IDs and public key.
+    enrollment_sig BYTEA,
     last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     paired_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     revoked_at   TIMESTAMPTZ,
 
     CONSTRAINT devices_public_key_unique UNIQUE (public_key),
-    CONSTRAINT devices_public_key_length CHECK (octet_length(public_key) = 32)
+    CONSTRAINT devices_public_key_length CHECK (octet_length(public_key) = 32),
+    CONSTRAINT devices_enrollment_sig_length CHECK (enrollment_sig IS NULL OR octet_length(enrollment_sig) = 64)
 );
 
 CREATE INDEX devices_user_id_idx ON devices (user_id) WHERE revoked_at IS NULL;

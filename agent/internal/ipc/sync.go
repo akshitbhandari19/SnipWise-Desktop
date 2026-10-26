@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/google/uuid"
 
@@ -78,4 +79,63 @@ func (s *Server) syncStatus(w http.ResponseWriter, r *http.Request) {
 		store.SyncStatus
 		Running bool `json:"running"`
 	}{status, s.cloud != nil && s.cloud.Running()})
+}
+
+func (s *Server) syncHistory(w http.ResponseWriter, r *http.Request) {
+	runs, err := s.store.ListSyncRuns(r.Context(), 30)
+	if err != nil {
+		http.Error(w, "could not load sync history", http.StatusInternalServerError)
+		return
+	}
+	backlog, pendingItems, err := s.store.SyncBacklogPage(r.Context(), 0, 30)
+	if err != nil {
+		http.Error(w, "could not count local changes", http.StatusInternalServerError)
+		return
+	}
+	writeLocalJSON(w, struct {
+		Runs         []store.SyncRun         `json:"runs"`
+		Backlog      store.SyncBacklog       `json:"backlog"`
+		PendingItems []store.SyncPendingItem `json:"pendingItems"`
+	}{runs, backlog, pendingItems})
+}
+
+func (s *Server) syncHistoryPending(w http.ResponseWriter, r *http.Request) {
+	offset, err := strconv.Atoi(r.URL.Query().Get("offset"))
+	if err != nil || offset < 0 {
+		http.Error(w, "invalid pending item offset", http.StatusBadRequest)
+		return
+	}
+	_, items, err := s.store.SyncBacklogPage(r.Context(), offset, 30)
+	if err != nil {
+		http.Error(w, "could not load pending items", http.StatusInternalServerError)
+		return
+	}
+	writeLocalJSON(w, struct {
+		Items []store.SyncPendingItem `json:"items"`
+	}{items})
+}
+
+func (s *Server) syncHistoryItems(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "invalid sync run", http.StatusBadRequest)
+		return
+	}
+	offset, err := strconv.Atoi(r.URL.Query().Get("offset"))
+	if err != nil || offset < 0 {
+		http.Error(w, "invalid item offset", http.StatusBadRequest)
+		return
+	}
+	items, err := s.store.ListSyncRunItems(r.Context(), id, offset, 30)
+	if errors.Is(err, store.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		http.Error(w, "could not load synced items", http.StatusInternalServerError)
+		return
+	}
+	writeLocalJSON(w, struct {
+		Items []store.SyncRunItem `json:"items"`
+	}{items})
 }

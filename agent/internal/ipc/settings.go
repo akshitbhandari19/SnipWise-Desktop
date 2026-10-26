@@ -63,6 +63,7 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	shortcutChanged := next.Shortcut != previous.Shortcut
 	startupChanged := next.StartAtLogin != previous.StartAtLogin
+	inlineChanged := next.InlineEnabled != previous.InlineEnabled || next.InlineExcludedApps != previous.InlineExcludedApps
 	if shortcutChanged && s.setShortcut != nil {
 		if _, err := s.setShortcut(next.Shortcut); err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
@@ -80,7 +81,28 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if inlineChanged && s.setInline != nil {
+		if err := s.setInline(next.InlineEnabled, next.InlineExcludedApps); err != nil {
+			if shortcutChanged && s.setShortcut != nil {
+				if _, revertErr := s.setShortcut(previous.Shortcut); revertErr != nil {
+					slog.Error("could not restore previous hotkey", slog.Any("err", revertErr))
+				}
+			}
+			if startupChanged && s.setStartup != nil {
+				if revertErr := s.setStartup(previous.StartAtLogin); revertErr != nil {
+					slog.Error("could not restore start-at-login setting", slog.Any("err", revertErr))
+				}
+			}
+			http.Error(w, "inline shortcuts unavailable: "+err.Error(), http.StatusConflict)
+			return
+		}
+	}
 	if err := s.store.SaveSettings(r.Context(), next); err != nil {
+		if inlineChanged && s.setInline != nil {
+			if revertErr := s.setInline(previous.InlineEnabled, previous.InlineExcludedApps); revertErr != nil {
+				slog.Error("could not restore inline shortcut state", slog.Any("err", revertErr))
+			}
+		}
 		if startupChanged && s.setStartup != nil {
 			if revertErr := s.setStartup(previous.StartAtLogin); revertErr != nil {
 				slog.Error("could not restore start-at-login setting", slog.Any("err", revertErr))

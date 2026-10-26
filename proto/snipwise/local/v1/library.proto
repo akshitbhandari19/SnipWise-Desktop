@@ -19,6 +19,7 @@ message LocalSnip {
 message LocalFolder {
   string id = 1;
   string name = 2;
+  string parent_id = 3;
 }
 
 message LibrarySnapshot {
@@ -27,7 +28,10 @@ message LibrarySnapshot {
 }
 
 message UpdateFlagRequest { bool value = 1; }
-message CreateFolderRequest { string name = 1; }
+message CreateFolderRequest {
+  string name = 1;
+  string parent_id = 2;
+}
 message MoveSnipRequest { string folder_id = 1; }
 message LabelRequest { string label = 1; }
 message RenameSnipRequest { string title = 1; }

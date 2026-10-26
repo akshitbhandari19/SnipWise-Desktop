@@ -1,4 +1,4 @@
-//go:build windows
+//go:build windows && !snipwise_release
 
 // Package bootapi starts the bundled local control-plane process from the
 // existing interactive agent startup path. It never creates a Windows service.

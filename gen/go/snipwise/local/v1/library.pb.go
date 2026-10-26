@@ -135,6 +135,7 @@ type LocalFolder struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	ParentId      string                 `protobuf:"bytes,3,opt,name=parent_id,json=parentId,proto3" json:"parent_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -179,6 +180,13 @@ func (x *LocalFolder) GetId() string {
 func (x *LocalFolder) GetName() string {
 	if x != nil {
 		return x.Name
+	}
+	return ""
+}
+
+func (x *LocalFolder) GetParentId() string {
+	if x != nil {
+		return x.ParentId
 	}
 	return ""
 }
@@ -282,6 +290,7 @@ func (x *UpdateFlagRequest) GetValue() bool {
 type CreateFolderRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	ParentId      string                 `protobuf:"bytes,2,opt,name=parent_id,json=parentId,proto3" json:"parent_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -319,6 +328,13 @@ func (*CreateFolderRequest) Descriptor() ([]byte, []int) {
 func (x *CreateFolderRequest) GetName() string {
 	if x != nil {
 		return x.Name
+	}
+	return ""
+}
+
+func (x *CreateFolderRequest) GetParentId() string {
+	if x != nil {
+		return x.ParentId
 	}
 	return ""
 }
@@ -469,17 +485,19 @@ const file_snipwise_local_v1_library_proto_rawDesc = "" +
 	"\x06pinned\x18\x06 \x01(\bR\x06pinned\x12\x1a\n" +
 	"\bfavorite\x18\a \x01(\bR\bfavorite\x12\"\n" +
 	"\rcreated_at_ms\x18\b \x01(\x03R\vcreatedAtMs\x12\x16\n" +
-	"\x06labels\x18\t \x03(\tR\x06labels\"1\n" +
+	"\x06labels\x18\t \x03(\tR\x06labels\"N\n" +
 	"\vLocalFolder\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"\x7f\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1b\n" +
+	"\tparent_id\x18\x03 \x01(\tR\bparentId\"\x7f\n" +
 	"\x0fLibrarySnapshot\x122\n" +
 	"\x05snips\x18\x01 \x03(\v2\x1c.snipwise.local.v1.LocalSnipR\x05snips\x128\n" +
 	"\afolders\x18\x02 \x03(\v2\x1e.snipwise.local.v1.LocalFolderR\afolders\")\n" +
 	"\x11UpdateFlagRequest\x12\x14\n" +
-	"\x05value\x18\x01 \x01(\bR\x05value\")\n" +
+	"\x05value\x18\x01 \x01(\bR\x05value\"F\n" +
 	"\x13CreateFolderRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\".\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n" +
+	"\tparent_id\x18\x02 \x01(\tR\bparentId\".\n" +
 	"\x0fMoveSnipRequest\x12\x1b\n" +
 	"\tfolder_id\x18\x01 \x01(\tR\bfolderId\"$\n" +
 	"\fLabelRequest\x12\x14\n" +

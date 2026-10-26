@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -114,6 +115,46 @@ func runDesktop(ctx context.Context, a *app.App, host *desktop.Host, localStore 
 	host.SetPreferredShortcut(settings.Shortcut)
 	host.SetMascot(settings.MascotEnabled, settings.MascotCorner)
 	host.SetSoundEnabled(settings.SoundEnabled)
+	host.SetInlineLookup(func(alias string) (desktop.InlineClip, bool, error) {
+		lookupCtx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		clip, found, err := localStore.LookupInlineShortcut(lookupCtx, alias)
+		result := desktop.InlineClip{ID: clip.ID, Type: clip.Type.String(), Content: clip.Content}
+		for _, item := range clip.Items {
+			result.Items = append(result.Items, desktop.InlineItem{ID: item.ID, Type: item.Type.String(), Content: item.Content})
+		}
+		return result, found, err
+	})
+	host.SetInlineImageRestore(func(id string) error {
+		parsed, err := uuid.Parse(id)
+		if err != nil {
+			return err
+		}
+		restoreCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		return a.RestoreSnip(restoreCtx, parsed)
+	})
+	host.SetInlinePauseHandler(func() {
+		_ = host.SetInlineOptions(false, "")
+		current, err := localStore.GetSettings(context.Background())
+		if err == nil && current.InlineEnabled {
+			current.InlineEnabled = false
+			if err := localStore.SaveSettings(context.Background(), current); err != nil {
+				slog.Warn("could not save paused inline shortcuts", slog.Any("err", err))
+			}
+		}
+		host.Emit("dashboard", "snipwise-settings-changed", nil)
+		host.Emit("shelf", "snipwise-settings-changed", nil)
+	})
+	if settings.InlineEnabled {
+		if err := host.SetInlineOptions(true, settings.InlineExcludedApps); err != nil {
+			slog.Warn("inline shortcuts unavailable; disabling until turned on again", slog.Any("err", err))
+			settings.InlineEnabled = false
+			if saveErr := localStore.SaveSettings(ctx, settings); saveErr != nil {
+				slog.Warn("could not save inline shortcut state", slog.Any("err", saveErr))
+			}
+		}
+	}
 	host.SetMascotCornerHandler(func(corner string) {
 		current, err := localStore.GetSettings(context.Background())
 		if err != nil {
@@ -211,16 +252,22 @@ func runDesktop(ctx context.Context, a *app.App, host *desktop.Host, localStore 
 	})
 	bridge.SetDragHandle(host.ShowDragHandle, host.HideDragHandle)
 	bridge.SetPaste(host.PasteIntoPrevious)
-	host.SetDragHandle(func(id string) (platform.DragPayload, error) {
+	host.SetDragHandle(func(surface, id string) (platform.DragPayload, error) {
 		parsed, err := uuid.Parse(id)
 		if err != nil {
 			return platform.DragPayload{}, err
 		}
-		return dragPayload(parsed)
+		payload, err := dragPayload(parsed)
+		if err == nil && surface == "dashboard" {
+			payload.InternalID = id
+		}
+		return payload, err
 	}, func(surface, id string, double bool) {
 		host.Emit(surface, "snipwise-handle-click", map[string]any{"id": id, "double": double})
 	})
 	bridge.SetSettingsControls(host.SetShortcut, host.Shortcut, desktop.ConfigureStartup)
+	bridge.SetInlineControl(host.SetInlineOptions)
+	bridge.SetInlineStatus(func() any { return host.InlineStatus() })
 	bridge.SetMascotControls(host.SetMascot)
 	bridge.SetSoundControl(host.SetSoundEnabled)
 	apiURL := controlPlaneURL()
@@ -230,7 +277,7 @@ func runDesktop(ctx context.Context, a *app.App, host *desktop.Host, localStore 
 	}
 	bridge.SetAccount(accountClient)
 	clientID, clientSecret := strings.TrimSpace(os.Getenv("SNIPWISE_GOOGLE_CLIENT_ID")), strings.TrimSpace(os.Getenv("SNIPWISE_GOOGLE_CLIENT_SECRET"))
-	if clientID == "" && clientSecret == "" {
+	if releaseBuild || (clientID == "" && clientSecret == "") {
 		clientID, clientSecret = releaseGoogleClientID, releaseGoogleClientSecret
 	}
 	if (clientID == "" || clientSecret == "") && usesLocalAPI(apiURL) {
@@ -250,6 +297,32 @@ func runDesktop(ctx context.Context, a *app.App, host *desktop.Host, localStore 
 	slog.Info("Google OAuth availability", slog.Bool("clientIDPresent", clientID != ""), slog.Bool("clientSecretPresent", clientSecret != ""))
 	bridge.SetDrive(drive)
 	cloudEngine := &cloud.Engine{Local: localStore, Account: accountClient, Drive: drive, OnChanged: host.NotifyLibraryChanged}
+	var syncNoticeMu sync.Mutex
+	lastSyncFailure := ""
+	cloudEngine.OnComplete = func(result cloud.Result, runErr error) {
+		syncNoticeMu.Lock()
+		if runErr != nil {
+			if runErr.Error() == lastSyncFailure {
+				syncNoticeMu.Unlock()
+				return
+			}
+			lastSyncFailure = runErr.Error()
+		} else {
+			lastSyncFailure = ""
+		}
+		syncNoticeMu.Unlock()
+		if runErr != nil {
+			host.Say("Sync needs attention", "Open Dashboard for details")
+			host.Emit("dashboard", "snipwise-sync", map[string]any{"outcome": "failed"})
+			return
+		}
+		if result.UploadedClips+result.DownloadedClips+result.UploadedFolders+result.DownloadedFolders == 0 {
+			return
+		}
+		body := fmt.Sprintf("%d clips up · %d down", result.UploadedClips, result.DownloadedClips)
+		host.Say("Sync complete", body)
+		host.Emit("dashboard", "snipwise-sync", map[string]any{"outcome": "completed", "uploadedClips": result.UploadedClips, "downloadedClips": result.DownloadedClips, "uploadedFolders": result.UploadedFolders, "downloadedFolders": result.DownloadedFolders})
+	}
 	bridge.SetCloud(cloudEngine)
 	if err := bridge.Start(); err != nil {
 		return err
@@ -297,7 +370,7 @@ func runDesktop(ctx context.Context, a *app.App, host *desktop.Host, localStore 
 			if err != nil || !connected {
 				return
 			}
-			if _, err := cloudEngine.Run(agentCtx, cloud.Scope{}); err != nil {
+			if _, err := cloudEngine.RunAutomatic(agentCtx); err != nil {
 				slog.Warn("automatic sync will retry", slog.Any("err", err))
 			}
 		}

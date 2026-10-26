@@ -174,6 +174,18 @@ func (s *Server) accountLogout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return
 	}
+	// Inline expansion is a global input surface; signing out shuts it off.
+	if s.setInline != nil {
+		if err := s.setInline(false, ""); err != nil {
+			slog.Error("could not disable inline shortcuts on sign-out", slog.Any("err", err))
+		}
+	}
+	if settings, err := s.store.GetSettings(r.Context()); err == nil && settings.InlineEnabled {
+		settings.InlineEnabled = false
+		if err := s.store.SaveSettings(r.Context(), settings); err != nil {
+			slog.Warn("could not save disabled inline state", slog.Any("err", err))
+		}
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 func writeLocalJSON(w http.ResponseWriter, value any) {

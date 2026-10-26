@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"image/png"
+	"log/slog"
 	"strings"
 	"time"
 	"unicode"
@@ -199,7 +200,28 @@ func (s *Store) RenameSnip(ctx context.Context, id uuid.UUID, title string) erro
 }
 
 func (s *Store) TrashSnip(ctx context.Context, id uuid.UUID) error {
-	return s.updateFlag(ctx, id, "deleted", true)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
+			slog.Warn("could not roll back clip deletion transaction", slog.Any("err", rollbackErr))
+		}
+	}()
+	result, err := tx.ExecContext(ctx, `UPDATE snips SET deleted=1,updated_at_ms=? WHERE id=?`, time.Now().UTC().UnixMilli(), id.String())
+	if err != nil {
+		return err
+	}
+	if err := requireAffected(result, ErrNotFound); err != nil {
+		return err
+	}
+	// A shortcut containing this clip cannot safely expand only part of its
+	// sequence after the clip is deleted.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM inline_shortcuts WHERE snip_id=? OR EXISTS (SELECT 1 FROM json_each(inline_shortcuts.snip_ids_json) WHERE value=?)`, id.String(), id.String()); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) updateFlag(ctx context.Context, id uuid.UUID, field string, value bool) error {

@@ -16,21 +16,69 @@ import (
 	"github.com/snipwise/agent/internal/driveauth"
 	"github.com/snipwise/agent/internal/store"
 	syncproto "github.com/snipwise/agent/internal/sync"
+	"github.com/snipwise/pkg/op"
 )
 
 type Result struct {
-	Prepared   int `json:"prepared"`
-	Uploaded   int `json:"uploaded"`
-	Downloaded int `json:"downloaded"`
+	Prepared          int                 `json:"prepared"`
+	Uploaded          int                 `json:"uploaded"`
+	Downloaded        int                 `json:"downloaded"`
+	UploadedClips     int                 `json:"uploadedClips"`
+	DownloadedClips   int                 `json:"downloadedClips"`
+	UploadedFolders   int                 `json:"uploadedFolders"`
+	DownloadedFolders int                 `json:"downloadedFolders"`
+	Items             []store.SyncRunItem `json:"-"`
+	seen              map[string]int
+}
+
+func (r *Result) record(direction string, ops []op.Op) {
+	if r.seen == nil {
+		r.seen = make(map[string]int)
+	}
+	for _, item := range ops {
+		kind := "clip"
+		if item.Kind == op.KindFolderCreate || item.Kind == op.KindFolderRename || item.Kind == op.KindFolderTrash {
+			kind = "folder"
+		}
+		title := "Updated clip"
+		if kind == "folder" {
+			title = "Updated folder"
+		}
+		if item.Kind == op.KindTrash || item.Kind == op.KindFolderTrash {
+			title = "Deleted " + kind
+		} else if item.Fields.Title != nil {
+			title = *item.Fields.Title
+		}
+		key := direction + "/" + kind + "/" + item.Entity.String()
+		if index, ok := r.seen[key]; ok {
+			if item.Fields.Title != nil || item.Kind == op.KindTrash || item.Kind == op.KindFolderTrash {
+				r.Items[index].Title = title
+			}
+			continue
+		}
+		r.seen[key] = len(r.Items)
+		r.Items = append(r.Items, store.SyncRunItem{Direction: direction, EntityKind: kind, EntityID: item.Entity.String(), Title: title})
+		switch {
+		case direction == "uploaded" && kind == "clip":
+			r.UploadedClips++
+		case direction == "uploaded":
+			r.UploadedFolders++
+		case kind == "clip":
+			r.DownloadedClips++
+		default:
+			r.DownloadedFolders++
+		}
+	}
 }
 
 type Engine struct {
-	Local     *store.Store
-	Account   Identity
-	Drive     *driveauth.Connector
-	OnChanged func()
-	mu        sync.Mutex
-	running   atomic.Bool
+	Local      *store.Store
+	Account    Identity
+	Drive      *driveauth.Connector
+	OnChanged  func()
+	OnComplete func(Result, error)
+	mu         sync.Mutex
+	running    atomic.Bool
 }
 
 // Scope selects what one run uploads: the whole library (zero value), one
@@ -48,11 +96,34 @@ type Identity interface {
 
 // Run syncs with the signed-in user's Google Drive and records the outcome.
 func (e *Engine) Run(ctx context.Context, scope Scope) (Result, error) {
+	return e.runAndRecord(ctx, scope, true)
+}
+
+// RunAutomatic keeps quiet when a scheduled check finds no changes.
+func (e *Engine) RunAutomatic(ctx context.Context) (Result, error) {
+	return e.runAndRecord(ctx, Scope{}, false)
+}
+
+func (e *Engine) runAndRecord(ctx context.Context, scope Scope, manual bool) (Result, error) {
 	result, err := e.run(ctx, scope)
+	changed := result.Uploaded+result.Downloaded > 0
 	if e.Local != nil {
-		if recordErr := e.Local.RecordSyncRun(context.WithoutCancel(ctx), time.Now(), err); recordErr != nil && err == nil {
+		var recordErr error
+		if manual || changed || err != nil {
+			detail := store.SyncRunDetail{Scope: scope, Prepared: result.Prepared, UploadedOps: result.Uploaded, DownloadedOps: result.Downloaded,
+				UploadedClips: result.UploadedClips, DownloadedClips: result.DownloadedClips, UploadedFolders: result.UploadedFolders, DownloadedFolders: result.DownloadedFolders, Items: result.Items}
+			recordErr = e.Local.RecordSyncRunDetail(context.WithoutCancel(ctx), time.Now(), detail, err)
+		} else {
+			// Keep the last successful check current without filling history with
+			// idle checks every 90 seconds.
+			recordErr = e.Local.RecordSyncRun(context.WithoutCancel(ctx), time.Now(), nil)
+		}
+		if recordErr != nil && err == nil {
 			err = recordErr
 		}
+	}
+	if e.OnComplete != nil && (manual || changed || err != nil) {
+		e.OnComplete(result, err)
 	}
 	return result, err
 }
@@ -165,6 +236,7 @@ func (e *Engine) RunWithStorage(ctx context.Context, scope Scope, storage syncpr
 			return result, err
 		}
 		result.Uploaded += len(batch)
+		result.record("uploaded", batch)
 		offset = end
 	}
 	for remoteID := range trusted {
@@ -206,6 +278,7 @@ func (e *Engine) RunWithStorage(ctx context.Context, scope Scope, storage syncpr
 			return result, err
 		}
 		result.Downloaded += len(incoming)
+		result.record("downloaded", incoming)
 	}
 	if result.Downloaded > 0 && e.OnChanged != nil {
 		e.OnChanged()

@@ -2,7 +2,7 @@
 
 package desktop
 
-// The drag handle makes image drag-out work in every app.
+// The drag handle gives every clip the same native copy-drag preview.
 //
 // Apps such as Figma, Canva, ChatGPT, Claude and every browser take a dropped
 // image as a real file (CF_HDROP). A drag that starts inside WebView2 cannot
@@ -10,7 +10,7 @@ package desktop
 // and a host OLE drag cannot take over a press the WebView's browser process
 // already owns (it loses the mouse after one poll; see PROJECT.md §14 row 25).
 //
-// So when the pointer rests on an image preview, the page asks the host to
+// So when the pointer rests on a clip preview, the page asks the host to
 // place this nearly invisible layered window exactly over that preview. The
 // press then lands on a window this process owns, and DoDragDrop runs the
 // ordinary Windows drag loop with PNG, DIB and a real .png file. A press that
@@ -75,7 +75,7 @@ type handlePlacement struct {
 type dragHandle struct {
 	hwnd    atomic.Uintptr
 	pending atomic.Pointer[handlePlacement]
-	payload func(id string) (platform.DragPayload, error)
+	payload func(surface, id string) (platform.DragPayload, error)
 	click   func(surface, id string, double bool)
 
 	// Fields below belong to the handle's thread.
@@ -86,7 +86,7 @@ type dragHandle struct {
 	lastClick time.Time
 }
 
-func newDragHandle(payload func(string) (platform.DragPayload, error), click func(string, string, bool)) *dragHandle {
+func newDragHandle(payload func(string, string) (platform.DragPayload, error), click func(string, string, bool)) *dragHandle {
 	h := &dragHandle{payload: payload, click: click}
 	ready := make(chan struct{})
 	go func() {
@@ -153,28 +153,24 @@ func (h *dragHandle) close() {
 }
 
 // handleImage is almost fully transparent (alpha 1 keeps it hit-testable)
-// with a small grip badge in the corner so the preview reads as draggable.
+// with the same copy-plus cue the OLE drag ghost shows once the pointer moves.
 func handleImage(width, height int, scale float64) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, width, height))
 	for i := 3; i < len(img.Pix); i += 4 {
 		img.Pix[i] = 1
 	}
 	s := func(v float64) float64 { return v * scale }
-	bw, bh := s(26), s(20)
-	x1, y1 := float64(width)-s(8), float64(height)-s(8)
-	x0, y0 := x1-bw, y1-bh
-	if x0 < 0 || y0 < 0 {
+	cx, cy := float64(width)-s(20), float64(height)-s(20)
+	if cx < s(13) || cy < s(13) {
 		return img
 	}
-	paint(img, func(x, y float64) float64 { return roundedRectDistance(x, y, x0, y0, x1, y1, s(6)) }, color.NRGBA{0x1C, 0x1D, 0x20, 0xD8}, true)
-	dot := math.Max(s(1.4), 1)
-	for row := 0; row < 2; row++ {
-		for col := 0; col < 3; col++ {
-			cx := x0 + bw/2 + float64(col-1)*s(5)
-			cy := y0 + bh/2 + (float64(row)-0.5)*s(5)
-			paint(img, func(x, y float64) float64 { return math.Hypot(x-cx, y-cy) - dot }, color.NRGBA{0xFF, 0xFF, 0xFF, 0xF0}, true)
-		}
-	}
+	paint(img, func(x, y float64) float64 { return math.Hypot(x-cx, y-cy) - s(12) }, color.NRGBA{0x18, 0xA8, 0x65, 0xF5}, true)
+	paint(img, func(x, y float64) float64 {
+		return roundedRectDistance(x, y, cx-s(1.4), cy-s(6), cx+s(1.4), cy+s(6), s(1.4))
+	}, color.NRGBA{0xFF, 0xFF, 0xFF, 0xFF}, true)
+	paint(img, func(x, y float64) float64 {
+		return roundedRectDistance(x, y, cx-s(6), cy-s(1.4), cx+s(6), cy+s(1.4), s(1.4))
+	}, color.NRGBA{0xFF, 0xFF, 0xFF, 0xFF}, true)
 	return img
 }
 
@@ -206,13 +202,13 @@ func (h *dragHandle) startDrag(hwnd uintptr) {
 	if h.payload == nil {
 		return
 	}
-	payload, err := h.payload(placement.id)
+	payload, err := h.payload(placement.surface, placement.id)
 	if err != nil {
 		return
 	}
 	// This thread received the press, so OLE sees the button and keeps the mouse.
-	if err := runSnipDrag(payload); err != nil {
-		slog.Warn("image drag failed", slog.Any("err", err))
+	if err := runSnipDragHeld(payload); err != nil {
+		slog.Warn("clip drag failed", slog.Any("err", err))
 	}
 }
 
@@ -310,7 +306,7 @@ func abs32(v int32) int32 {
 	return v
 }
 
-// ShowDragHandle places the image drag handle over a preview. The rectangle
+// ShowDragHandle places the native drag handle over a preview. The rectangle
 // is in CSS pixels of the surface's page; the host converts it to screen
 // pixels with the window's DPI, so the page never needs screen geometry.
 func (h *Host) ShowDragHandle(surface, id string, x, y, width, height float64) error {
@@ -355,8 +351,8 @@ func (h *Host) HideDragHandle() {
 	}
 }
 
-// SetDragHandle supplies the image payload loader and the click callback.
+// SetDragHandle supplies the clip payload loader and the click callback.
 // Call before Run.
-func (h *Host) SetDragHandle(payload func(id string) (platform.DragPayload, error), click func(surface, id string, double bool)) {
+func (h *Host) SetDragHandle(payload func(surface, id string) (platform.DragPayload, error), click func(surface, id string, double bool)) {
 	h.handlePayload, h.handleClick = payload, click
 }

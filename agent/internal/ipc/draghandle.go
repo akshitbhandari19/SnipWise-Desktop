@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// dragHandle places the native image drag handle over a card preview. The
+// dragHandle places the native drag handle over a card preview. The
 // page sends only a clip id and a rectangle in its own CSS pixels.
 func (s *Server) dragHandle(w http.ResponseWriter, r *http.Request) {
 	if s.showDragHandle == nil {

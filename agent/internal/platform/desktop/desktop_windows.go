@@ -34,7 +34,10 @@ var (
 	user32             = syscall.NewLazyDLL("user32.dll")
 	showWindow         = user32.NewProc("ShowWindow")
 	foregroundWindow   = user32.NewProc("SetForegroundWindow")
+	getWindowLongPtr   = user32.NewProc("GetWindowLongPtrW")
 	setWindowLongPtr   = user32.NewProc("SetWindowLongPtrW")
+	sendMessageW       = user32.NewProc("SendMessageW")
+	extractIconExW     = syscall.NewLazyDLL("shell32.dll").NewProc("ExtractIconExW")
 	callWindowProcW    = user32.NewProc("CallWindowProcW")
 	setWindowPos       = user32.NewProc("SetWindowPos")
 	getSystemMetrics   = user32.NewProc("GetSystemMetrics")
@@ -65,6 +68,7 @@ const (
 	wsMinimizeBox   = 0x00020000
 	wsMaximizeBox   = 0x00010000
 	wsExTool        = 0x00000080
+	wsExAppWindow   = 0x00040000
 	gwlStyle        = ^uintptr(15) // GWL_STYLE (-16)
 	gwlExStyle      = ^uintptr(19) // GWL_EXSTYLE (-20)
 	gwlpWndProc     = ^uintptr(3)  // GWLP_WNDPROC (-4)
@@ -78,6 +82,9 @@ const (
 	smCXScreen      = 0
 	smCYScreen      = 1
 	wmHotKey        = 0x0312
+	wmSetIcon       = 0x0080
+	iconSmall       = 0
+	iconBig         = 1
 	wmSize          = 0x0005
 	wmShowWindow    = 0x0018
 	wmDestroyWindow = 0x0002
@@ -128,50 +135,87 @@ type snipDragRequest struct {
 
 // Host contains all Windows UI calls; the agent and IPC bridge see only methods.
 type Host struct {
-	mu                sync.Mutex
-	view              webview.WebView // dock, always resident for the hotkey path
-	dashboard         webview.WebView // independent maximized window
-	dockExpanded      bool
-	dockRestore       rect
-	dashboardOpening  bool
-	dashboardExpanded bool
-	dashboardRestore  rect
-	tray              *systray.SystemTray
-	menu              []platform.MenuItem
-	handlers          map[string]func()
-	quit              chan struct{}
-	quitOnce          sync.Once
-	url               string
-	token             string
-	onVisible         func(platform.WindowKind, bool)
-	hotkeyThread      atomic.Uint32
-	hotkeyName        atomic.Value
-	preferredHotkey   atomic.Value
-	hotkeyChanges     chan hotkeyRequest
-	visible           atomic.Bool
-	quitting          atomic.Bool
-	dockWndProc       uintptr
-	dockCallback      uintptr
-	dashboardWndProc  uintptr
-	dashboardCallback uintptr
-	toast             *captureToast
-	mascot            *pixelPal
-	handle            *dragHandle
-	pasteTarget       atomic.Uintptr
-	handlePayload     func(string) (platform.DragPayload, error)
-	handleClick       func(string, string, bool)
-	soundEnabled      atomic.Bool
-	mascotEnabled     bool
-	mascotCorner      string
-	onMascotCorner    func(string)
-	snipDragMu        sync.Mutex
-	snipDragQueue     []snipDragRequest
-	snipDragSeq       uint64
-	snipDragActive    bool
-	dragX             int32
-	dragY             int32
-	dragging          bool
-	startHidden       bool
+	mu                 sync.Mutex
+	view               webview.WebView // dock, always resident for the hotkey path
+	dashboard          webview.WebView // independent maximized window
+	dockExpanded       bool
+	dockRestore        rect
+	dashboardOpening   bool
+	dashboardExpanded  bool
+	dashboardRestore   rect
+	tray               *systray.SystemTray
+	menu               []platform.MenuItem
+	handlers           map[string]func()
+	quit               chan struct{}
+	quitOnce           sync.Once
+	url                string
+	token              string
+	onVisible          func(platform.WindowKind, bool)
+	hotkeyThread       atomic.Uint32
+	hotkeyName         atomic.Value
+	preferredHotkey    atomic.Value
+	hotkeyChanges      chan hotkeyRequest
+	visible            atomic.Bool
+	quitting           atomic.Bool
+	dockWndProc        uintptr
+	dockCallback       uintptr
+	dashboardWndProc   uintptr
+	dashboardCallback  uintptr
+	toast              *captureToast
+	mascot             *pixelPal
+	handle             *dragHandle
+	inline             *inlineHook
+	inlineLookup       func(string) (InlineClip, bool, error)
+	inlineImageRestore func(string) error
+	onInlinePause      func()
+	pasteTarget        atomic.Uintptr
+	handlePayload      func(string, string) (platform.DragPayload, error)
+	handleClick        func(string, string, bool)
+	soundEnabled       atomic.Bool
+	mascotEnabled      bool
+	mascotCorner       string
+	onMascotCorner     func(string)
+	snipDragMu         sync.Mutex
+	snipDragQueue      []snipDragRequest
+	snipDragSeq        uint64
+	snipDragActive     bool
+	dragX              int32
+	dragY              int32
+	dragging           bool
+	startHidden        bool
+}
+
+var processWindowIcons struct {
+	sync.Once
+	big   uintptr
+	small uintptr
+}
+
+// WebView2's default window icon can vanish when Dashboard is destroyed and
+// created again. Give every new top-level window the icon embedded in our exe.
+func setWindowIcon(hwnd uintptr) {
+	processWindowIcons.Do(func() {
+		path, err := os.Executable()
+		if err != nil {
+			slog.Warn("could not locate SnipWise icon", slog.Any("err", err))
+			return
+		}
+		wide, err := syscall.UTF16PtrFromString(path)
+		if err != nil {
+			return
+		}
+		count, _, _ := extractIconExW.Call(uintptr(unsafe.Pointer(wide)), 0,
+			uintptr(unsafe.Pointer(&processWindowIcons.big)), uintptr(unsafe.Pointer(&processWindowIcons.small)), 1)
+		if count == 0 {
+			slog.Warn("SnipWise executable has no embedded window icon")
+		}
+	})
+	if processWindowIcons.big != 0 {
+		sendMessageW.Call(hwnd, wmSetIcon, iconBig, processWindowIcons.big)
+	}
+	if processWindowIcons.small != 0 {
+		sendMessageW.Call(hwnd, wmSetIcon, iconSmall, processWindowIcons.small)
+	}
 }
 
 // disableOcclusionTracking must run before the first WebView is created.
@@ -312,6 +356,12 @@ func (h *Host) Show(ctx context.Context) error {
 		menu.Add("Open dock", h.ShowShelf)
 		menu.Add("Open dashboard", h.OpenDashboard)
 		menu.AddSeparator()
+		menu.Add("Pause inline shortcuts", func() {
+			if h.onInlinePause != nil {
+				h.onInlinePause()
+			}
+		})
+		menu.AddSeparator()
 		menu.Add("Quit SnipWise", func() { h.quitOnce.Do(func() { close(h.quit) }); h.closeWindow() })
 		tray := systray.New().SetIcon(trayIcon()).SetTooltip("SnipWise · private clipboard").SetMenu(menu).OnClick(h.ShowShelf).Show()
 		h.mu.Lock()
@@ -346,6 +396,10 @@ func (h *Host) Hide() error {
 	if h.handle != nil {
 		h.handle.close()
 		h.handle = nil
+	}
+	if h.inline != nil {
+		h.inline.close()
+		h.inline = nil
 	}
 	pal := h.mascot
 	h.mascot = nil
@@ -452,6 +506,7 @@ func (h *Host) Run(ctx context.Context, url, token string) error {
 	screenWidth, _, _ := getSystemMetrics.Call(smCXScreen)
 	width = min(width, max(280, int(screenWidth)-24))
 	styleDock(uintptr(view.Window()), width, height)
+	setWindowIcon(uintptr(view.Window()))
 	if h.startHidden {
 		showWindow.Call(uintptr(view.Window()), swHide)
 	}
@@ -677,7 +732,7 @@ func (h *Host) runQueuedSnipDrag(hwnd uintptr, seq uint64) {
 		h.snipDragActive = false
 		h.snipDragMu.Unlock()
 	}()
-	if err := runSnipDrag(request.payload); err != nil {
+	if err := runSnipDragHeld(request.payload); err != nil {
 		slog.Warn("snip drag rejected", slog.Any("err", err))
 	}
 }
@@ -807,6 +862,7 @@ func (h *Host) OpenDashboard() {
 			return
 		}
 		styleDashboard(uintptr(view.Window()))
+		setWindowIcon(uintptr(view.Window()))
 		if h.dashboardCallback == 0 {
 			h.dashboardCallback = syscall.NewCallback(h.dashboardWindowProc)
 		}
@@ -936,6 +992,8 @@ func setDockRegion(hwnd uintptr, width, height int) {
 
 func styleDashboard(hwnd uintptr) {
 	setWindowLongPtr.Call(hwnd, gwlStyle, wsPopup|wsSysMenu|wsMinimizeBox|wsMaximizeBox)
+	exStyle, _, _ := getWindowLongPtr.Call(hwnd, gwlExStyle)
+	setWindowLongPtr.Call(hwnd, gwlExStyle, exStyle&^wsExTool|wsExAppWindow)
 	setWindowPos.Call(hwnd, 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoZOrder|swpFrameChanged)
 }
 func (h *Host) ToggleShelf() {

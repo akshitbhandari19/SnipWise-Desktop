@@ -71,6 +71,8 @@ type Server struct {
 	setStartup       func(bool) error
 	setMascot        func(bool, string)
 	setSound         func(bool)
+	setInline        func(bool, string) error
+	inlineStatus     func() any
 	settingsMu       sync.Mutex
 	http             *http.Server
 	listener         net.Listener
@@ -132,11 +134,13 @@ func (s *Server) SetConversionControls(action func(string)) { s.conversionAction
 func (s *Server) SetSettingsControls(shortcut func(string) (string, error), active func() string, startup func(bool) error) {
 	s.setShortcut, s.activeShortcut, s.setStartup = shortcut, active, startup
 }
-func (s *Server) SetMascotControls(set func(bool, string)) { s.setMascot = set }
-func (s *Server) SetSoundControl(set func(bool))           { s.setSound = set }
-func (s *Server) SetAccount(client *account.Client)        { s.account = client }
-func (s *Server) SetDrive(connector *driveauth.Connector)  { s.drive = connector }
-func (s *Server) SetCloud(engine *cloud.Engine)            { s.cloud = engine }
+func (s *Server) SetMascotControls(set func(bool, string))      { s.setMascot = set }
+func (s *Server) SetSoundControl(set func(bool))                { s.setSound = set }
+func (s *Server) SetInlineControl(set func(bool, string) error) { s.setInline = set }
+func (s *Server) SetInlineStatus(get func() any)                { s.inlineStatus = get }
+func (s *Server) SetAccount(client *account.Client)             { s.account = client }
+func (s *Server) SetDrive(connector *driveauth.Connector)       { s.drive = connector }
+func (s *Server) SetCloud(engine *cloud.Engine)                 { s.cloud = engine }
 func (s *Server) Close(ctx context.Context) error {
 	if s.http == nil {
 		return nil
@@ -148,6 +152,8 @@ func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/library", s.auth(s.library))
 	mux.HandleFunc("GET /v1/settings", s.auth(s.getSettings))
+	mux.HandleFunc("GET /v1/inline-shortcuts", s.auth(s.listInlineShortcuts))
+	mux.HandleFunc("GET /v1/inline/status", s.auth(s.getInlineStatus))
 	mux.HandleFunc("GET /v1/account", s.auth(s.accountStatus))
 	mux.HandleFunc("POST /v1/account/recovery", s.auth(s.accountRecovery))
 	mux.HandleFunc("POST /v1/account/register", s.auth(s.accountRegister))
@@ -158,7 +164,11 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/drive/connect", s.auth(s.driveConnect))
 	mux.HandleFunc("POST /v1/sync/run", s.auth(s.runSync))
 	mux.HandleFunc("GET /v1/sync/status", s.auth(s.syncStatus))
+	mux.HandleFunc("GET /v1/sync/history", s.auth(s.syncHistory))
+	mux.HandleFunc("GET /v1/sync/history/pending", s.auth(s.syncHistoryPending))
+	mux.HandleFunc("GET /v1/sync/history/{id}/items", s.auth(s.syncHistoryItems))
 	mux.HandleFunc("POST /v1/settings", s.auth(s.saveSettings))
+	mux.HandleFunc("POST /v1/snips/{id}/inline-shortcut", s.auth(s.setInlineShortcut))
 	mux.HandleFunc("POST /v1/cleanup", s.auth(s.cleanupHistory))
 	mux.HandleFunc("GET /v1/snips/{id}/asset", s.auth(s.imageAsset))
 	mux.HandleFunc("POST /v1/snips/{id}/drag", s.auth(s.snipDrag))
@@ -370,7 +380,11 @@ func (s *Server) library(w http.ResponseWriter, r *http.Request) {
 	}
 	result := &localv1.LibrarySnapshot{Snips: make([]*localv1.LocalSnip, 0, len(snips)), Folders: make([]*localv1.LocalFolder, 0, len(folders))}
 	for _, f := range folders {
-		result.Folders = append(result.Folders, &localv1.LocalFolder{Id: f.ID.String(), Name: f.Name})
+		entry := &localv1.LocalFolder{Id: f.ID.String(), Name: f.Name}
+		if f.ParentID != nil {
+			entry.ParentId = f.ParentID.String()
+		}
+		result.Folders = append(result.Folders, entry)
 	}
 	for _, snip := range snips {
 		labels, err := s.store.ListLabels(ctx, snip.ID)
@@ -444,12 +458,25 @@ func (s *Server) createFolder(w http.ResponseWriter, r *http.Request) {
 	if !readProto(w, r, input) {
 		return
 	}
-	folder, err := s.store.CreateFolder(r.Context(), input.Name, nil)
+	var parentID *uuid.UUID
+	if input.ParentId != "" {
+		id, err := uuid.Parse(input.ParentId)
+		if err != nil {
+			http.Error(w, "invalid parent folder", http.StatusBadRequest)
+			return
+		}
+		parentID = &id
+	}
+	folder, err := s.store.CreateFolder(r.Context(), input.Name, parentID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	writeProto(w, &localv1.LocalFolder{Id: folder.ID.String(), Name: folder.Name})
+	entry := &localv1.LocalFolder{Id: folder.ID.String(), Name: folder.Name}
+	if folder.ParentID != nil {
+		entry.ParentId = folder.ParentID.String()
+	}
+	writeProto(w, entry)
 }
 
 func (s *Server) changeSnip(w http.ResponseWriter, r *http.Request) {

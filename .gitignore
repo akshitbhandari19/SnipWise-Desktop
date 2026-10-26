@@ -24,8 +24,6 @@ apps/desktop/src-tauri/gen/
 snip_assets/
 
 # Env / secrets
-.env
-.env.*
 !.env.example
 *.pem
 *.key
@@ -36,12 +34,12 @@ npm-debug.log*
 
 # Tooling artifacts
 graphify-out/
+design-previews/
 
 # Private working plans
 docs/firstplan_supaste.md
 
 # Editor / OS
-.vscode/*
 !.vscode/extensions.json
 .idea/
 .DS_Store

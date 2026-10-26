@@ -142,6 +142,34 @@ type SyncScope struct {
 	Snip   *uuid.UUID
 }
 
+func folderDescendants(folders []snipmodel.Folder, root uuid.UUID) map[uuid.UUID]bool {
+	selected := map[uuid.UUID]bool{root: true}
+	for changed := true; changed; {
+		changed = false
+		for _, folder := range folders {
+			if !selected[folder.ID] && folder.ParentID != nil && selected[*folder.ParentID] {
+				selected[folder.ID] = true
+				changed = true
+			}
+		}
+	}
+	return selected
+}
+
+func includeFolderAncestors(selected map[uuid.UUID]bool, folders []snipmodel.Folder) {
+	parents := make(map[uuid.UUID]*uuid.UUID, len(folders))
+	for _, folder := range folders {
+		parents[folder.ID] = folder.ParentID
+	}
+	for id := range selected {
+		seen := map[uuid.UUID]bool{id: true}
+		for parent := parents[id]; parent != nil && !seen[*parent]; parent = parents[*parent] {
+			selected[*parent] = true
+			seen[*parent] = true
+		}
+	}
+}
+
 func (s *Store) PrepareSyncOps(ctx context.Context, deviceID uuid.UUID, private ed25519.PrivateKey, scope SyncScope) (int, error) {
 	folderID := scope.Folder
 	if deviceID == uuid.Nil || len(private) != ed25519.PrivateKeySize {
@@ -171,6 +199,16 @@ func (s *Store) PrepareSyncOps(ctx context.Context, deviceID uuid.UUID, private 
 		if !found {
 			return 0, ErrNotFound
 		}
+	}
+	var selectedFolders map[uuid.UUID]bool
+	var selectedDescendants map[uuid.UUID]bool
+	if folderID != nil {
+		selectedDescendants = folderDescendants(folders, *folderID)
+		selectedFolders = folderDescendants(folders, *folderID)
+		includeFolderAncestors(selectedFolders, folders)
+	} else if scope.Snip != nil && snipFolder != nil {
+		selectedFolders = map[uuid.UUID]bool{*snipFolder: true}
+		includeFolderAncestors(selectedFolders, folders)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -212,10 +250,10 @@ func (s *Store) PrepareSyncOps(ctx context.Context, deviceID uuid.UUID, private 
 		return nil
 	}
 	for _, folder := range folders {
-		if folderID != nil && folder.ID != *folderID {
+		if scope.Snip != nil && snipFolder == nil {
 			continue
 		}
-		if scope.Snip != nil && (snipFolder == nil || folder.ID != *snipFolder) {
+		if selectedFolders != nil && !selectedFolders[folder.ID] {
 			continue
 		}
 		fingerprint, err := syncFingerprint(folder)
@@ -244,7 +282,7 @@ func (s *Store) PrepareSyncOps(ctx context.Context, deviceID uuid.UUID, private 
 		}
 	}
 	for _, snip := range snips {
-		if folderID != nil && (snip.FolderID == nil || *snip.FolderID != *folderID) {
+		if folderID != nil && (snip.FolderID == nil || !selectedDescendants[*snip.FolderID]) {
 			continue
 		}
 		if scope.Snip != nil && snip.ID != *scope.Snip {
@@ -296,6 +334,15 @@ func (s *Store) PrepareSyncOps(ctx context.Context, deviceID uuid.UUID, private 
 }
 
 func (s *Store) PendingSyncOps(ctx context.Context, folderID *uuid.UUID) ([]op.Op, error) {
+	var allowed map[uuid.UUID]bool
+	if folderID != nil {
+		folders, err := s.allFolders(ctx)
+		if err != nil {
+			return nil, err
+		}
+		allowed = folderDescendants(folders, *folderID)
+		includeFolderAncestors(allowed, folders)
+	}
 	query := `SELECT wire,folder_id FROM sync_ops WHERE published=0 ORDER BY lamport`
 	rows, err := s.db.QueryContext(ctx, query)
 	if err != nil {
@@ -309,8 +356,11 @@ func (s *Store) PendingSyncOps(ctx context.Context, folderID *uuid.UUID) ([]op.O
 		if err := rows.Scan(&wire, &scope); err != nil {
 			return nil, err
 		}
-		if folderID != nil && (!scope.Valid || scope.String != folderID.String()) {
-			return nil, errors.New("finish the previous pending sync before syncing one folder")
+		if folderID != nil {
+			id, err := uuid.Parse(scope.String)
+			if !scope.Valid || err != nil || !allowed[id] {
+				return nil, errors.New("finish the previous pending sync before syncing one folder")
+			}
 		}
 		item, err := op.DecodeOp(wire)
 		if err != nil {
@@ -464,14 +514,52 @@ func (s *Store) ApplyPulled(ctx context.Context, deviceID uuid.UUID, incoming []
 		return err
 	}
 	rows.Close()
-	for _, folder := range state.Folders() {
+	// Insert parents before children. Staging every new child at the root would
+	// violate the sibling-name index when another branch also has "Design".
+	folderState := state.Folders()
+	byID := make(map[uuid.UUID]snipmodel.Folder, len(folderState))
+	for _, folder := range folderState {
+		byID[folder.ID] = folder
+	}
+	ordered := make([]snipmodel.Folder, 0, len(folderState))
+	visiting := make(map[uuid.UUID]bool)
+	visited := make(map[uuid.UUID]bool)
+	var visit func(uuid.UUID) error
+	visit = func(id uuid.UUID) error {
+		if visited[id] {
+			return nil
+		}
+		if visiting[id] {
+			return errors.New("store: folder parent cycle")
+		}
+		folder, exists := byID[id]
+		if !exists {
+			return nil
+		}
+		visiting[id] = true
+		if folder.ParentID != nil {
+			if err := visit(*folder.ParentID); err != nil {
+				return err
+			}
+		}
+		visiting[id] = false
+		visited[id] = true
+		ordered = append(ordered, folder)
+		return nil
+	}
+	for _, folder := range folderState {
+		if err := visit(folder.ID); err != nil {
+			return err
+		}
+	}
+	for _, folder := range ordered {
 		if _, relevant := touched[folder.ID]; !relevant {
 			continue
 		}
 		if folder.Name == "" {
 			continue
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO folders(id,name,parent_id,deleted,created_at_ms,updated_at_ms) VALUES(?,?,NULL,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,deleted=excluded.deleted,updated_at_ms=excluded.updated_at_ms`, folder.ID.String(), folder.Name, folder.Deleted, folder.CreatedAt.UnixMilli(), folder.UpdatedAt.UnixMilli())
+		_, err := tx.ExecContext(ctx, `INSERT INTO folders(id,name,parent_id,deleted,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,parent_id=excluded.parent_id,deleted=excluded.deleted,updated_at_ms=excluded.updated_at_ms`, folder.ID.String(), folder.Name, nullableUUID(folder.ParentID), folder.Deleted, folder.CreatedAt.UnixMilli(), folder.UpdatedAt.UnixMilli())
 		if err != nil {
 			return fmt.Errorf("store: apply folder: %w", err)
 		}
@@ -481,16 +569,6 @@ func (s *Store) ApplyPulled(ctx context.Context, deviceID uuid.UUID, incoming []
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO sync_observed(entity_id,fingerprint) VALUES(?,?) ON CONFLICT(entity_id) DO UPDATE SET fingerprint=excluded.fingerprint`, folder.ID.String(), fingerprint); err != nil {
 			return err
-		}
-	}
-	for _, folder := range state.Folders() {
-		if _, relevant := touched[folder.ID]; !relevant {
-			continue
-		}
-		if folder.ParentID != nil {
-			if _, err := tx.ExecContext(ctx, `UPDATE folders SET parent_id=? WHERE id=?`, folder.ParentID.String(), folder.ID.String()); err != nil {
-				return err
-			}
 		}
 	}
 	for _, snip := range state.Snips() {
@@ -520,6 +598,11 @@ func (s *Store) ApplyPulled(ctx context.Context, deviceID uuid.UUID, incoming []
 		_, err := tx.ExecContext(ctx, `INSERT INTO snips(id,type,title,content,folder_id,content_hash,blob_ref,pinned,favorite,deleted,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET type=excluded.type,title=excluded.title,content=excluded.content,folder_id=excluded.folder_id,content_hash=excluded.content_hash,blob_ref=excluded.blob_ref,pinned=excluded.pinned,favorite=excluded.favorite,deleted=excluded.deleted,updated_at_ms=excluded.updated_at_ms`, snip.ID.String(), snip.Type, snip.Title, snip.Content, nullableUUID(folder), snip.ContentHash, snip.BlobRef, snip.Pinned, snip.Favorite, snip.Deleted, snip.CreatedAt.UnixMilli(), snip.UpdatedAt.UnixMilli())
 		if err != nil {
 			return fmt.Errorf("store: apply clip: %w", err)
+		}
+		if snip.Deleted {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM inline_shortcuts WHERE snip_id=? OR EXISTS (SELECT 1 FROM json_each(inline_shortcuts.snip_ids_json) WHERE value=?)`, snip.ID.String(), snip.ID.String()); err != nil {
+				return err
+			}
 		}
 		labels := []string{}
 		if encoded, ok := state.Labels(snip.ID); ok {

@@ -21,6 +21,9 @@ const localAPIURL = "http://127.0.0.1:8080"
 // controlPlaneURL picks, in order: an explicit environment override, the
 // release build's hosted API, then the owner-run local test API.
 func controlPlaneURL() string {
+	if releaseBuild {
+		return strings.TrimSpace(releaseAPIURL)
+	}
 	if value := strings.TrimSpace(os.Getenv("SNIPWISE_API_URL")); value != "" {
 		return value
 	}

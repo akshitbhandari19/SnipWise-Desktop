@@ -349,16 +349,28 @@ func TestDragObjectAbiImagePayload(t *testing.T) {
 			t.Fatalf("CF_DIBV5 first pixel must be BGRA: got %v", got)
 		}
 
-		// The drop-source vtable must answer QueryContinueDrag the way
-		// DoDragDrop expects: button held → continue, button released → drop.
+		// A release only drops after a target has accepted the copy. An
+		// unaccepted release must cancel instead of opening the clip below.
 		source := uintptr(unsafe.Pointer(state.source))
 		expectHR(t, "source QI", callSlot(t, source, 0,
 			uintptr(unsafe.Pointer(&iidDropSource)), uintptr(unsafe.Pointer(new(unsafe.Pointer)))))
 		if hr := callSlot(t, source, 3, 0, uintptr(mkLeftButton)); uint32(hr) != oleOK {
 			t.Fatalf("QueryContinueDrag(LBUTTON held): hr=0x%x", uint32(hr))
 		}
+		if hr := callSlot(t, source, 3, 0, 0); uint32(hr) != dropCancel {
+			t.Fatal("QueryContinueDrag(released without target) did not cancel")
+		}
+		if hr := callSlot(t, source, 4, effectCopy); uint32(hr) != dropDefault {
+			t.Fatal("GiveFeedback(copy) did not retain the default cursor")
+		}
 		if hr := callSlot(t, source, 3, 0, 0); uint32(hr) != dropDrop {
-			t.Fatal("QueryContinueDrag(released) did not request the drop")
+			t.Fatal("QueryContinueDrag(released over target) did not request the drop")
+		}
+		if hr := callSlot(t, source, 4, 0); uint32(hr) != dropDefault {
+			t.Fatal("GiveFeedback(no target) did not retain the default cursor")
+		}
+		if hr := callSlot(t, source, 3, 0, 0); uint32(hr) != dropCancel {
+			t.Fatal("QueryContinueDrag(released after leaving target) did not cancel")
 		}
 	})
 }

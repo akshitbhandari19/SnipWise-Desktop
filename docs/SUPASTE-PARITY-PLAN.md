@@ -223,12 +223,17 @@ popup.
 
 ---
 
-## 6. Phase I — inline shortcuts (`;trigger`): deliberately deferred
+## 6. Phase I — inline shortcuts (`;trigger`): Windows test implementation
 
-This requires a `WH_KEYBOARD_LL` hook + `SendInput` substitution. That is
-**explicitly excluded during the beta** by `docs/PRODUCT-ENGINEERING-PLAN.md`
-(avoid-list), and PROJECT.md's platform philosophy agrees: a global keystroke
-surface is the highest-trust feature in the app and must not ship casually.
+The owner approved `docs/INLINE-SHORTCUTS-DESIGN.md` on 2026-10-26. The
+Windows test build implements an opt-in, device-local Space-boundary path.
+Tab/Enter, one-step Undo across apps, and live secure-field checks remain
+release validation items; the prototype must not be advertised as universal
+text expansion. `PROJECT.md` §14 row 32 records the exception below.
+
+This requires a `WH_KEYBOARD_LL` hook + `SendInput` substitution. The product
+plan's avoid-list now contains the owner's narrow inline-shortcut exception;
+a global keystroke surface remains the highest-trust feature in the app.
 
 Deferral record (2026-10-18, owner-approved *design-first*): before any code,
 produce `docs/INLINE-SHORTCUTS-DESIGN.md` covering: hook lifecycle and kill

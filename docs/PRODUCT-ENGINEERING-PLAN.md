@@ -145,6 +145,9 @@ ciphertext directly without making the API a data plane.
 
 - Team tables, vault fields on personal snips, SSO, and an enterprise console.
 - A low-level keyboard hook or Windows settings changes just to claim `Win+V`.
+  The owner approved a narrow exception for opt-in local `;alias` expansion on
+  2026-10-26 after reviewing `docs/INLINE-SHORTCUTS-DESIGN.md`; it stays behind
+  `agent/internal/platform/` and is not used to claim the `Win+V` chord.
 - AI, semantic search, and conversion breadth work that does not improve
   observed retrieval/reuse tasks. Keep the existing TypeScript converters.
 - Promises of guaranteed password exclusion, zero total COGS, instant team

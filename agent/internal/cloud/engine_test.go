@@ -97,6 +97,18 @@ func TestTwoDesktopLibrariesSyncEncryptedClipsAndFolder(t *testing.T) {
 	if err := aStore.SaveCapturedImage(ctx, imageClip, pngBytes.Bytes()); err != nil {
 		t.Fatal(err)
 	}
+	backlog, err := aStore.SyncBacklog(ctx)
+	if err != nil || backlog.Clips != 2 || backlog.Folders != 1 {
+		t.Fatalf("backlog before sync=%+v err=%v", backlog, err)
+	}
+	_, pendingFirst, err := aStore.SyncBacklogPage(ctx, 0, 2)
+	if err != nil || len(pendingFirst) != 2 || pendingFirst[0].Title != "Ideas" {
+		t.Fatalf("first pending page=%+v err=%v", pendingFirst, err)
+	}
+	_, pendingLast, err := aStore.SyncBacklogPage(ctx, 2, 2)
+	if err != nil || len(pendingLast) != 1 || pendingLast[0].EntityKind != "clip" {
+		t.Fatalf("last pending page=%+v err=%v", pendingLast, err)
+	}
 	first, err := a.RunWithStorage(ctx, Scope{}, remote)
 	if err != nil {
 		t.Fatal(err)
@@ -104,12 +116,22 @@ func TestTwoDesktopLibrariesSyncEncryptedClipsAndFolder(t *testing.T) {
 	if first.Uploaded != 3 {
 		t.Fatalf("uploaded=%d, want folder and two clips", first.Uploaded)
 	}
+	if first.UploadedClips != 2 || first.UploadedFolders != 1 || len(first.Items) != 3 {
+		t.Fatalf("uploaded history=%+v", first)
+	}
+	backlog, err = aStore.SyncBacklog(ctx)
+	if err != nil || backlog.Clips != 0 || backlog.Folders != 0 {
+		t.Fatalf("backlog after sync=%+v err=%v", backlog, err)
+	}
 	second, err := b.RunWithStorage(ctx, Scope{}, remote)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if second.Downloaded != 3 {
 		t.Fatalf("downloaded=%d", second.Downloaded)
+	}
+	if second.DownloadedClips != 2 || second.DownloadedFolders != 1 || len(second.Items) != 3 {
+		t.Fatalf("downloaded history=%+v", second)
 	}
 	folders, err := bStore.ListFolders(ctx)
 	if err != nil || len(folders) != 1 || folders[0].Name != "Ideas" {

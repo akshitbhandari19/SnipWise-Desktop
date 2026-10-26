@@ -23,7 +23,9 @@ type Settings struct {
 	SoundEnabled  bool   `json:"soundEnabled"`
 	// PasteOnPick makes Enter or a double-click in the dock paste the clip
 	// into the app that was in front when the dock opened, like Win+V.
-	PasteOnPick bool `json:"pasteOnPick"`
+	PasteOnPick        bool   `json:"pasteOnPick"`
+	InlineEnabled      bool   `json:"inlineEnabled"`
+	InlineExcludedApps string `json:"inlineExcludedApps"`
 }
 
 func DefaultSettings() Settings {
@@ -51,6 +53,9 @@ func (settings Settings) Validate() error {
 	case "manual", "automatic":
 	default:
 		return errors.New("settings: invalid sync mode")
+	}
+	if len(settings.InlineExcludedApps) > 512 {
+		return errors.New("settings: inline exclusion list is too long")
 	}
 	return nil
 }
@@ -102,8 +107,8 @@ func ValidShortcut(chord string) bool {
 
 func (s *Store) GetSettings(ctx context.Context) (Settings, error) {
 	settings := DefaultSettings()
-	err := s.db.QueryRowContext(ctx, `SELECT theme, shortcut, retention, start_at_login, mascot_enabled, mascot_corner, sync_mode, sound_enabled, paste_on_pick FROM local_settings WHERE id=1`).
-		Scan(&settings.Theme, &settings.Shortcut, &settings.Retention, &settings.StartAtLogin, &settings.MascotEnabled, &settings.MascotCorner, &settings.SyncMode, &settings.SoundEnabled, &settings.PasteOnPick)
+	err := s.db.QueryRowContext(ctx, `SELECT theme, shortcut, retention, start_at_login, mascot_enabled, mascot_corner, sync_mode, sound_enabled, paste_on_pick, inline_enabled, inline_excluded_apps FROM local_settings WHERE id=1`).
+		Scan(&settings.Theme, &settings.Shortcut, &settings.Retention, &settings.StartAtLogin, &settings.MascotEnabled, &settings.MascotCorner, &settings.SyncMode, &settings.SoundEnabled, &settings.PasteOnPick, &settings.InlineEnabled, &settings.InlineExcludedApps)
 	if err != nil {
 		// sql.ErrNoRows is kept distinct from a malformed or inaccessible DB.
 		if errors.Is(err, sql.ErrNoRows) {
@@ -118,11 +123,11 @@ func (s *Store) SaveSettings(ctx context.Context, settings Settings) error {
 	if err := settings.Validate(); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO local_settings (id,theme,shortcut,retention,start_at_login,mascot_enabled,mascot_corner,sync_mode,sound_enabled,paste_on_pick)
-		VALUES (1,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET theme=excluded.theme,
+	_, err := s.db.ExecContext(ctx, `INSERT INTO local_settings (id,theme,shortcut,retention,start_at_login,mascot_enabled,mascot_corner,sync_mode,sound_enabled,paste_on_pick,inline_enabled,inline_excluded_apps)
+		VALUES (1,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET theme=excluded.theme,
 		shortcut=excluded.shortcut,retention=excluded.retention,start_at_login=excluded.start_at_login,
-		mascot_enabled=excluded.mascot_enabled,mascot_corner=excluded.mascot_corner,sync_mode=excluded.sync_mode,sound_enabled=excluded.sound_enabled,paste_on_pick=excluded.paste_on_pick`,
-		settings.Theme, settings.Shortcut, settings.Retention, settings.StartAtLogin, settings.MascotEnabled, settings.MascotCorner, settings.SyncMode, settings.SoundEnabled, settings.PasteOnPick)
+		mascot_enabled=excluded.mascot_enabled,mascot_corner=excluded.mascot_corner,sync_mode=excluded.sync_mode,sound_enabled=excluded.sound_enabled,paste_on_pick=excluded.paste_on_pick,inline_enabled=excluded.inline_enabled,inline_excluded_apps=excluded.inline_excluded_apps`,
+		settings.Theme, settings.Shortcut, settings.Retention, settings.StartAtLogin, settings.MascotEnabled, settings.MascotCorner, settings.SyncMode, settings.SoundEnabled, settings.PasteOnPick, settings.InlineEnabled, settings.InlineExcludedApps)
 	if err != nil {
 		return fmt.Errorf("store: save settings: %w", err)
 	}
@@ -155,6 +160,13 @@ func (s *Store) CleanupHistory(ctx context.Context, retention string, now time.T
 			err = errors.Join(err, fmt.Errorf("store: rollback history cleanup: %w", rollbackErr))
 		}
 	}()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM inline_shortcuts WHERE EXISTS (
+		SELECT 1 FROM json_each(inline_shortcuts.snip_ids_json) AS member
+		JOIN snips AS clip ON clip.id=member.value
+		WHERE clip.deleted=0 AND clip.pinned=0 AND clip.favorite=0 AND clip.created_at_ms < ?
+	)`, cutoff.UnixMilli()); err != nil {
+		return 0, fmt.Errorf("store: remove shortcuts with expired clips: %w", err)
+	}
 	result, err := tx.ExecContext(ctx, `DELETE FROM snips WHERE deleted=0 AND pinned=0 AND favorite=0 AND created_at_ms < ?`, cutoff.UnixMilli())
 	if err != nil {
 		return 0, fmt.Errorf("store: remove expired clips: %w", err)

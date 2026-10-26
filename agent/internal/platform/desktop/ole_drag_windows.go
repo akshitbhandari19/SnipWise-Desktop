@@ -177,7 +177,8 @@ type dataObject struct {
 
 type dropSource struct {
 	dragObject
-	owner *dragState
+	owner      *dragState
+	lastEffect uint32
 }
 
 type formatEnum struct {
@@ -287,12 +288,19 @@ func initOLEThread() error {
 
 // runSnipDrag runs on the source window's thread and blocks in the OLE drag loop
 // until the drag finishes. It never touches the clipboard.
-func runSnipDrag(payload platform.DragPayload) error {
+func runSnipDrag(payload platform.DragPayload) error { return runSnipDragWithButton(payload, false) }
+
+func runSnipDragHeld(payload platform.DragPayload) error { return runSnipDragWithButton(payload, true) }
+
+func runSnipDragWithButton(payload platform.DragPayload, requireHeld bool) error {
 	if payload.Kind == platform.DragImage && len(payload.PNG) == 0 {
 		return errors.New("desktop: image drag carries no asset")
 	}
 	if payload.Kind != platform.DragImage && payload.Text == "" {
 		return errors.New("desktop: drag carries no content")
+	}
+	if requireHeld && !physicalButtonDown() {
+		return nil
 	}
 	slog.Info("snip drag starting")
 	if err := initOLEThread(); err != nil {
@@ -305,6 +313,11 @@ func runSnipDrag(payload platform.DragPayload) error {
 	if err != nil {
 		slog.Warn("snip drag payload rejected", slog.Any("err", err))
 		return err
+	}
+	// Loading an image and writing its drop file can outlive a quick gesture.
+	// Never begin OLE after the user has already released the button.
+	if requireHeld && !physicalButtonDown() {
+		return nil
 	}
 	_ = [unsafe.Offsetof((*dataObject)(nil).owner) - 8]struct{}{}
 	_ = [unsafe.Offsetof((*formatEnum)(nil).owner) - 8]struct{}{}
@@ -1259,13 +1272,17 @@ func sourceQueryContinue(this uintptr, escapeFlag uintptr, keyState uintptr) uin
 		return dropCancel
 	}
 	if keyState&uintptr(mkLeftButton|mkRightButton) == 0 && !physicalButtonDown() {
-		return dropDrop
+		if source := (*dropSource)(unsafe.Pointer(this)); atomic.LoadUint32(&source.lastEffect)&effectCopy != 0 {
+			return dropDrop
+		}
+		return dropCancel
 	}
 	return oleOK
 }
 
-func sourceGiveFeedback(this uintptr, effect *uint32) uintptr {
-	_ = this
+func sourceGiveFeedback(this uintptr, effect uintptr) uintptr {
+	source := (*dropSource)(unsafe.Pointer(this))
+	atomic.StoreUint32(&source.lastEffect, uint32(effect))
 	return dropDefault
 }
 

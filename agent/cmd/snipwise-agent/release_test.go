@@ -7,6 +7,17 @@ func TestControlPlaneURLPrefersEnvThenReleaseThenLocal(t *testing.T) {
 	defer func() { releaseAPIURL = saved }()
 	t.Setenv("SNIPWISE_API_URL", "")
 	releaseAPIURL = ""
+	if releaseBuild {
+		if got := controlPlaneURL(); got != "" {
+			t.Fatalf("release without configured URL = %q", got)
+		}
+		releaseAPIURL = "https://api.snipwise.app"
+		t.Setenv("SNIPWISE_API_URL", "http://localhost:9000")
+		if got := controlPlaneURL(); got != releaseAPIURL || usesLocalAPI(got) {
+			t.Fatalf("public build URL override = %q", got)
+		}
+		return
+	}
 	if got := controlPlaneURL(); got != localAPIURL || !usesLocalAPI(got) {
 		t.Fatalf("default = %s", got)
 	}

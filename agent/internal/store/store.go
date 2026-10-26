@@ -11,7 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 8
+const schemaVersion = 11
 
 // Store owns one SQLite connection. A single writer and WAL keep the capture
 // transaction short and predictable while the UI reads recent rows and FTS.
@@ -134,6 +134,62 @@ func Open(ctx context.Context, path string) (*Store, error) {
 			return closeOnError(fmt.Errorf("store: migrate paste preference: %w", err))
 		}
 		if _, err := db.ExecContext(ctx, "PRAGMA user_version=8"); err != nil {
+			return closeOnError(fmt.Errorf("store: set schema version: %w", err))
+		}
+	}
+	if version <= 8 {
+		for _, statement := range []string{
+			`CREATE TABLE IF NOT EXISTS sync_runs (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				finished_at_ms INTEGER NOT NULL,
+				scope_kind TEXT NOT NULL,
+				scope_name TEXT NOT NULL,
+				outcome TEXT NOT NULL,
+				prepared INTEGER NOT NULL,
+				uploaded_ops INTEGER NOT NULL,
+				downloaded_ops INTEGER NOT NULL,
+				uploaded_clips INTEGER NOT NULL,
+				downloaded_clips INTEGER NOT NULL,
+				uploaded_folders INTEGER NOT NULL,
+				downloaded_folders INTEGER NOT NULL,
+				error TEXT NOT NULL DEFAULT ''
+			)`,
+			`CREATE TABLE IF NOT EXISTS sync_run_items (
+				run_id INTEGER NOT NULL REFERENCES sync_runs(id) ON DELETE CASCADE,
+				direction TEXT NOT NULL,
+				entity_kind TEXT NOT NULL,
+				entity_id TEXT NOT NULL,
+				title TEXT NOT NULL,
+				PRIMARY KEY (run_id, direction, entity_kind, entity_id)
+			)`,
+		} {
+			if _, err := db.ExecContext(ctx, statement); err != nil {
+				return closeOnError(fmt.Errorf("store: migrate sync history: %w", err))
+			}
+		}
+		if _, err := db.ExecContext(ctx, "PRAGMA user_version=9"); err != nil {
+			return closeOnError(fmt.Errorf("store: set schema version: %w", err))
+		}
+	}
+	if version <= 9 {
+		for _, statement := range []string{
+			`ALTER TABLE local_settings ADD COLUMN inline_enabled INTEGER NOT NULL DEFAULT 0 CHECK (inline_enabled IN (0,1))`,
+			`ALTER TABLE local_settings ADD COLUMN inline_excluded_apps TEXT NOT NULL DEFAULT ''`,
+			`CREATE TABLE IF NOT EXISTS inline_shortcuts (snip_id TEXT PRIMARY KEY REFERENCES snips(id) ON DELETE CASCADE, alias TEXT NOT NULL COLLATE NOCASE UNIQUE)`,
+		} {
+			if _, err := db.ExecContext(ctx, statement); err != nil {
+				return closeOnError(fmt.Errorf("store: migrate inline shortcuts: %w", err))
+			}
+		}
+		if _, err := db.ExecContext(ctx, "PRAGMA user_version=10"); err != nil {
+			return closeOnError(fmt.Errorf("store: set schema version: %w", err))
+		}
+	}
+	if version <= 10 {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE inline_shortcuts ADD COLUMN snip_ids_json TEXT NOT NULL DEFAULT '[]'`); err != nil {
+			return closeOnError(fmt.Errorf("store: migrate inline clip groups: %w", err))
+		}
+		if _, err := db.ExecContext(ctx, "PRAGMA user_version=11"); err != nil {
 			return closeOnError(fmt.Errorf("store: set schema version: %w", err))
 		}
 	}

@@ -22,6 +22,9 @@ func (h *Host) Quit() <-chan struct{}                          { return h.quit }
 func (*Host) HideWindow()                                      {}
 func (*Host) NotifyCapture()                                   {}
 func (*Host) NotifyLibraryChanged()                            {}
+func (*Host) Emit(string, string, any)                         {}
+func (*Host) Say(string, string) bool                          { return false }
+func (*Host) SetSoundEnabled(bool)                             {}
 func (*Host) OpenDashboard()                                   {}
 func (*Host) OpenConversion(string)                            {}
 func (*Host) ShowShelf()                                       {}
@@ -29,13 +32,25 @@ func (*Host) BeginDockDrag()                                   {}
 func (*Host) MoveDockDrag()                                    {}
 func (*Host) EndDockDrag()                                     {}
 func (*Host) BeginSnipDrag(platform.DragPayload, string) error { return platform.ErrUnsupported }
-func (*Host) PlaceDock(string)                                 {}
-func (*Host) DashboardAction(string)                           {}
-func (*Host) Shortcut() string                                 { return "Unavailable" }
-func (*Host) SetPreferredShortcut(string)                      {}
-func (*Host) SetStartHidden(bool)                              {}
-func (*Host) SetMascot(bool, string)                           {}
-func (*Host) SetMascotCornerHandler(func(string))              {}
-func (*Host) SetShortcut(string) (string, error)               { return "Unavailable", platform.ErrUnsupported }
-func (*Host) ConversionAction(string)                          {}
-func (*Host) Run(ctx context.Context, _, _ string) error       { <-ctx.Done(); return ctx.Err() }
+func (*Host) ShowDragHandle(string, string, float64, float64, float64, float64) error {
+	return platform.ErrUnsupported
+}
+func (*Host) HideDragHandle() {}
+func (*Host) SetDragHandle(func(string, string) (platform.DragPayload, error), func(string, string, bool)) {
+}
+func (*Host) PasteIntoPrevious() error                               { return platform.ErrUnsupported }
+func (*Host) PlaceDock(string)                                       {}
+func (*Host) DashboardAction(string)                                 {}
+func (*Host) Shortcut() string                                       { return "Unavailable" }
+func (*Host) SetPreferredShortcut(string)                            {}
+func (*Host) SetStartHidden(bool)                                    {}
+func (*Host) SetMascot(bool, string)                                 {}
+func (*Host) SetMascotCornerHandler(func(string))                    {}
+func (*Host) SetInlineLookup(func(string) (InlineClip, bool, error)) {}
+func (*Host) SetInlineImageRestore(func(string) error)               {}
+func (*Host) SetInlinePauseHandler(func())                           {}
+func (*Host) SetInlineOptions(bool, string) error                    { return platform.ErrUnsupported }
+func (*Host) InlineStatus() InlineStatus                             { return InlineStatus{State: "off"} }
+func (*Host) SetShortcut(string) (string, error)                     { return "Unavailable", platform.ErrUnsupported }
+func (*Host) ConversionAction(string)                                {}
+func (*Host) Run(ctx context.Context, _, _ string) error             { <-ctx.Done(); return ctx.Err() }

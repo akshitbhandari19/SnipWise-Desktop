@@ -20,6 +20,18 @@ func (s *Store) CreateFolder(ctx context.Context, name string, parentID *uuid.UU
 	if name == "" || utf8.RuneCountInString(name) > 48 {
 		return snipmodel.Folder{}, errors.New("store: folder name must be 1-48 characters")
 	}
+	if strings.ContainsAny(name, `/\`) || strings.EqualFold(name, "Unfiled") {
+		return snipmodel.Folder{}, errors.New("store: folder name cannot contain slashes or be Unfiled")
+	}
+	if parentID != nil {
+		var exists bool
+		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM folders WHERE id=? AND deleted=0)`, parentID.String()).Scan(&exists); err != nil {
+			return snipmodel.Folder{}, fmt.Errorf("store: check parent folder: %w", err)
+		}
+		if !exists {
+			return snipmodel.Folder{}, ErrFolderNotFound
+		}
+	}
 	now := time.Now().UTC()
 	folder := snipmodel.Folder{ID: uuid.New(), Name: name, ParentID: parentID, CreatedAt: now, UpdatedAt: now}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO folders (id,name,parent_id,created_at_ms,updated_at_ms) VALUES (?,?,?,?,?)`,
@@ -71,6 +83,9 @@ func (s *Store) RenameFolder(ctx context.Context, id uuid.UUID, name string) err
 	name = strings.TrimSpace(name)
 	if name == "" || utf8.RuneCountInString(name) > 48 {
 		return errors.New("store: folder name must be 1-48 characters")
+	}
+	if strings.ContainsAny(name, `/\`) || strings.EqualFold(name, "Unfiled") {
+		return errors.New("store: folder name cannot contain slashes or be Unfiled")
 	}
 	result, err := s.db.ExecContext(ctx, `UPDATE folders SET name=?, updated_at_ms=? WHERE id=? AND deleted=0`, name, time.Now().UTC().UnixMilli(), id.String())
 	if err != nil {

@@ -29,6 +29,8 @@ export interface LocalSettings {
   syncMode: "manual" | "automatic";
   soundEnabled: boolean;
   pasteOnPick: boolean;
+  inlineEnabled: boolean;
+  inlineExcludedApps: string;
   activeShortcut: string;
 }
 
@@ -74,7 +76,7 @@ export async function loginGoogle(recoveryPhrase: string): Promise<GoogleLoginRe
 export async function logoutAccount(): Promise<void> { await request("/v1/account/logout", {}); }
 
 export interface DriveStatus { configured: boolean; connected: boolean }
-export interface SyncResult { prepared: number; uploaded: number; downloaded: number }
+export interface SyncResult { prepared: number; uploaded: number; downloaded: number; uploadedClips: number; downloadedClips: number; uploadedFolders: number; downloadedFolders: number }
 export async function driveStatus(): Promise<DriveStatus> { return (await (await request("/v1/drive")).json()) as DriveStatus; }
 export async function connectDrive(): Promise<void> { await request("/v1/drive/connect", {}); }
 export interface SyncScope { folderId?: string; snipId?: string }
@@ -83,6 +85,33 @@ export async function runSync(scope: SyncScope = {}): Promise<SyncResult> {
 }
 export interface SyncStatus { lastSyncAt: string; lastError: string; pending: number; running: boolean }
 export async function syncStatus(): Promise<SyncStatus> { return (await (await request("/v1/sync/status")).json()) as SyncStatus; }
+export interface SyncRun {
+  id: number;
+  finishedAt: string;
+  scopeKind: "library" | "folder" | "clip";
+  scopeName: string;
+  outcome: "completed" | "failed";
+  prepared: number;
+  uploadedOps: number;
+  downloadedOps: number;
+  uploadedClips: number;
+  downloadedClips: number;
+  uploadedFolders: number;
+  downloadedFolders: number;
+  error: string;
+}
+export interface SyncRunItem { direction: "uploaded" | "downloaded"; entityKind: "clip" | "folder"; entityId: string; title: string }
+export interface SyncPendingItem { entityKind: "clip" | "folder"; entityId: string; title: string }
+export interface SyncHistory { runs: SyncRun[]; backlog: { clips: number; folders: number }; pendingItems: SyncPendingItem[] }
+export async function syncHistory(): Promise<SyncHistory> {
+  return (await (await request("/v1/sync/history")).json()) as SyncHistory;
+}
+export async function syncHistoryPending(offset: number): Promise<SyncPendingItem[]> {
+  return ((await (await request(`/v1/sync/history/pending?offset=${offset}`)).json()) as { items: SyncPendingItem[] }).items;
+}
+export async function syncHistoryItems(runId: number, offset = 0): Promise<SyncRunItem[]> {
+  return ((await (await request(`/v1/sync/history/${runId}/items?offset=${offset}`)).json()) as { items: SyncRunItem[] }).items;
+}
 
 export async function loadSettings(): Promise<LocalSettings> {
   return (await (await request("/v1/settings")).json()) as LocalSettings;
@@ -119,11 +148,31 @@ function age(timestamp: bigint): string {
   return `${Math.floor(seconds / 86400)} days ago`;
 }
 
-export async function loadLibrary(): Promise<{ snips: DemoSnip[]; folders: string[]; folderIds: Map<string, string> }> {
+export interface FolderItem { id: string; name: string; parentId: string; path: string; depth: number }
+
+export async function loadLibrary(): Promise<{ snips: DemoSnip[]; folders: string[]; folderIds: Map<string, string>; folderItems: FolderItem[] }> {
   const response = await request("/v1/library");
   const snapshot = fromJson(LibrarySnapshotSchema, await response.json());
-  const folderIds = new Map(snapshot.folders.map(folder => [folder.name, folder.id]));
-  const folderNames = new Map(snapshot.folders.map(folder => [folder.id, folder.name]));
+  const folderItems: FolderItem[] = [];
+  const visited = new Set<string>();
+  const walk = (parentId: string, path: string, depth: number) => {
+    snapshot.folders.filter(folder => folder.parentId === parentId && !visited.has(folder.id))
+      .sort((a, b) => a.name.localeCompare(b.name)).forEach(folder => {
+        visited.add(folder.id);
+        const nextPath = path ? `${path} / ${folder.name}` : folder.name;
+        folderItems.push({ id: folder.id, name: folder.name, parentId, path: nextPath, depth });
+        walk(folder.id, nextPath, depth + 1);
+      });
+  };
+  walk("", "", 0);
+  // An orphaned or cyclic parent from an older device remains visible as a root.
+  for (const folder of snapshot.folders) if (!visited.has(folder.id)) {
+    visited.add(folder.id);
+    folderItems.push({ id: folder.id, name: folder.name, parentId: "", path: folder.name, depth: 0 });
+    walk(folder.id, folder.name, 1);
+  }
+  const folderIds = new Map(folderItems.map(folder => [folder.path, folder.id]));
+  const folderNames = new Map(folderItems.map(folder => [folder.id, folder.path]));
   const snips = snapshot.snips.filter(snip => ["text", "code", "link", "color", "image"].includes(snip.type)).map(snip => ({
     id: snip.id,
     type: snip.type as DemoSnip["type"],
@@ -154,11 +203,23 @@ export async function loadLibrary(): Promise<{ snips: DemoSnip[]; folders: strin
 			snip.imageUrl = dataURL;
 		} catch { /* A missing asset leaves an explicit fallback preview. */ }
 	}));
-  return { snips, folders: ["Unfiled", ...snapshot.folders.map(folder => folder.name)], folderIds };
+  return { snips, folders: ["Unfiled", ...folderItems.map(folder => folder.path)], folderIds, folderItems };
 }
 
-export async function createFolder(name: string): Promise<void> {
-  await request("/v1/folders", toJson(CreateFolderRequestSchema, create(CreateFolderRequestSchema, { name })));
+export async function createFolder(name: string, parentId = ""): Promise<void> {
+  await request("/v1/folders", toJson(CreateFolderRequestSchema, create(CreateFolderRequestSchema, { name, parentId })));
+}
+
+export interface InlineShortcut { snipId: string; alias: string; snipIds: string[] }
+export async function loadInlineShortcuts(): Promise<InlineShortcut[]> {
+  return (await (await request("/v1/inline-shortcuts")).json()) as InlineShortcut[];
+}
+export interface InlineStatus { state: "on" | "off"; reason: string; attempts: number; expanded: number }
+export async function loadInlineStatus(): Promise<InlineStatus> {
+  return (await (await request("/v1/inline/status")).json()) as InlineStatus;
+}
+export async function saveInlineShortcut(id: string, alias: string, snipIds?: string[]): Promise<void> {
+  await request(`/v1/snips/${encodeURIComponent(id)}/inline-shortcut`, { alias, ...(snipIds ? { snipIds } : {}) });
 }
 
 export async function changeFlag(id: string, action: "pin" | "favorite", value: boolean): Promise<void> {
@@ -210,8 +271,8 @@ export async function trashSnip(id: string): Promise<void> {
   await request(`/v1/snips/${encodeURIComponent(id)}/trash`, {});
 }
 
-// The native drag handle sits over an image preview so the drag starts in a
-// window SnipWise owns and can carry a real file (see draghandle_windows.go).
+// The native drag handle sits over every clip preview. It lets the host show
+// the same copy ghost for text and images, and carry images as real files.
 export function showDragHandle(id: string, surface: "shelf" | "dashboard", element: HTMLElement): void {
   const box = element.getBoundingClientRect();
   void request("/v1/drag-handle", { surface, id, x: box.left, y: box.top, width: box.width, height: box.height }).catch(() => undefined);

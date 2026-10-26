@@ -74,18 +74,41 @@ the entry.
    links, code, or colors into accepting inputs. Image drag offers the saved
    PNG file and an HTML image. Drop it on an image upload target or an editor
    that accepts image drops; the receiving app chooses its supported format.
-8. **Drag a clip OUT by dragging the card body.** This restores the browser drag
+8. Create a parent folder such as **Snipwise** in the Dashboard. Use the small
+   **+** beside it, or choose **Inside → Snipwise** in the New folder dialog, to
+   create **Design** and **Media and Socials**. The sidebar and Move to folder
+   menus indent children. Opening or syncing Snipwise includes its children.
+9. On any clip, open **More → Inline shortcut** and save a short
+   name such as `intro`. In **Settings → Inline shortcuts**, turn on **Use inline
+   shortcuts**. That tab lists every saved shortcut and lets you edit its name,
+   add up to five clips, change their order, or remove it. Physically type
+   `;intro` followed by Space in a normal Notepad text field; the saved clip
+   should replace it. Then try a LinkedIn post, WhatsApp Desktop message, and
+   Discord Desktop message. Keep **Settings → Inline shortcuts** open to read
+   the latest shortcut check reason and aggregate match/sent counts after each
+   attempt. A "sent" result means Windows accepted the input, so also verify
+   that the target field actually changed and one Undo works. If there is no
+   new match, check that the alias and Space were typed with physical keys.
+   Rich editors vary, and this build does not claim universal compatibility.
+   This opt-in Windows test feature is device-local. It skips
+   password and unverifiable fields, and **Pause inline shortcuts** in the tray
+   turns the hook off immediately. Text, code, link and color clips insert
+   their text with spaces between group members; images use the clipboard and
+   paste one at a time where the target accepts them. Clip content may sync,
+   but shortcut names and groups do not yet sync. Tab/Enter expansion and
+   one-step Undo in every app are still being checked.
+10. **Drag a clip OUT by dragging the card body.** This restores the browser drag
    behavior from the earlier working test build in both dock and dashboard.
    Text/code/colors offer text; links offer text and URL; images offer a PNG
    file and HTML image. Some targets show the PNG filename instead of placing
    pixels inline. Use **Copy clip** and paste if that target does not accept
    an image drop. Dropping does not remove the saved clip.
-9. Click **Dashboard** to open its own large window with a themed titlebar. The Windows
+11. Click **Dashboard** to open its own large window with a themed titlebar. The Windows
    taskbar remains visible.
    The dock stays open independently. Search, pin, favorite, label, create folders, move clips
    to folders through the card menu, or delete a clip with confirmation. Click **Copy** to restore text or an image.
    Closing the Dashboard window leaves the dock and tray running.
-10. Open **Convert** on text, code, links, colors, and images. The dock expands
+12. Open **Convert** on text, code, links, colors, and images. The dock expands
    in place for conversion, then returns to its exact prior size and position
    when the converter closes; the Dashboard does not open or move. The Dashboard
    cards have a visible Convert button. Image clips
@@ -93,12 +116,12 @@ the entry.
    the Windows clipboard. Test **Copy image** on both a QR result and a saved
    screenshot, then paste each into an app that accepts images. Filter either
    the dock or Dashboard by a label.
-11. Close both windows, then copy something in another app. A bottom-center native
+13. Close both windows, then copy something in another app. A bottom-center native
    **Pixel pal saved your clip** toast and short, soft bundled click should appear without stealing focus. Close the
    dock from its in-app button to leave SnipWise running in the tray.
    Use the tray menu's **Quit SnipWise** to end capture.
    Re-copy the newest item to check that a deduplicated copy still gives feedback.
-12. Open **Settings** from the Dashboard. Choose light, dark, or system mode and
+14. Open **Settings** from the Dashboard. Choose light, dark, or system mode and
    relaunch to check persistence. Record or select a dock shortcut; a conflicting
    chord is rejected without dropping the current one. Start-at-login defaults on:
    the app starts hidden in the tray in your Windows login session. History cleanup

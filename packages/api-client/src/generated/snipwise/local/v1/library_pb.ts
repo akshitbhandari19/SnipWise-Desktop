@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file snipwise/local/v1/library.proto.
  */
 export const file_snipwise_local_v1_library: GenFile = /*@__PURE__*/
-  fileDesc("Ch9zbmlwd2lzZS9sb2NhbC92MS9saWJyYXJ5LnByb3RvEhFzbmlwd2lzZS5sb2NhbC52MSKhAQoJTG9jYWxTbmlwEgoKAmlkGAEgASgJEgwKBHR5cGUYAiABKAkSDQoFdGl0bGUYAyABKAkSDwoHY29udGVudBgEIAEoCRIRCglmb2xkZXJfaWQYBSABKAkSDgoGcGlubmVkGAYgASgIEhAKCGZhdm9yaXRlGAcgASgIEhUKDWNyZWF0ZWRfYXRfbXMYCCABKAMSDgoGbGFiZWxzGAkgAygJIicKC0xvY2FsRm9sZGVyEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkibwoPTGlicmFyeVNuYXBzaG90EisKBXNuaXBzGAEgAygLMhwuc25pcHdpc2UubG9jYWwudjEuTG9jYWxTbmlwEi8KB2ZvbGRlcnMYAiADKAsyHi5zbmlwd2lzZS5sb2NhbC52MS5Mb2NhbEZvbGRlciIiChFVcGRhdGVGbGFnUmVxdWVzdBINCgV2YWx1ZRgBIAEoCCIjChNDcmVhdGVGb2xkZXJSZXF1ZXN0EgwKBG5hbWUYASABKAkiJAoPTW92ZVNuaXBSZXF1ZXN0EhEKCWZvbGRlcl9pZBgBIAEoCSIdCgxMYWJlbFJlcXVlc3QSDQoFbGFiZWwYASABKAkiIgoRUmVuYW1lU25pcFJlcXVlc3QSDQoFdGl0bGUYASABKAlCwQEKFWNvbS5zbmlwd2lzZS5sb2NhbC52MUIMTGlicmFyeVByb3RvUAFaNGdpdGh1Yi5jb20vc25pcHdpc2UvZ2VuL2dvL3NuaXB3aXNlL2xvY2FsL3YxO2xvY2FsdjGiAgNTTFiqAhFTbmlwd2lzZS5Mb2NhbC5WMcoCEVNuaXB3aXNlXExvY2FsXFYx4gIdU25pcHdpc2VcTG9jYWxcVjFcR1BCTWV0YWRhdGHqAhNTbmlwd2lzZTo6TG9jYWw6OlYxYgZwcm90bzM");
+  fileDesc("Ch9zbmlwd2lzZS9sb2NhbC92MS9saWJyYXJ5LnByb3RvEhFzbmlwd2lzZS5sb2NhbC52MSKhAQoJTG9jYWxTbmlwEgoKAmlkGAEgASgJEgwKBHR5cGUYAiABKAkSDQoFdGl0bGUYAyABKAkSDwoHY29udGVudBgEIAEoCRIRCglmb2xkZXJfaWQYBSABKAkSDgoGcGlubmVkGAYgASgIEhAKCGZhdm9yaXRlGAcgASgIEhUKDWNyZWF0ZWRfYXRfbXMYCCABKAMSDgoGbGFiZWxzGAkgAygJIjoKC0xvY2FsRm9sZGVyEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSEQoJcGFyZW50X2lkGAMgASgJIm8KD0xpYnJhcnlTbmFwc2hvdBIrCgVzbmlwcxgBIAMoCzIcLnNuaXB3aXNlLmxvY2FsLnYxLkxvY2FsU25pcBIvCgdmb2xkZXJzGAIgAygLMh4uc25pcHdpc2UubG9jYWwudjEuTG9jYWxGb2xkZXIiIgoRVXBkYXRlRmxhZ1JlcXVlc3QSDQoFdmFsdWUYASABKAgiNgoTQ3JlYXRlRm9sZGVyUmVxdWVzdBIMCgRuYW1lGAEgASgJEhEKCXBhcmVudF9pZBgCIAEoCSIkCg9Nb3ZlU25pcFJlcXVlc3QSEQoJZm9sZGVyX2lkGAEgASgJIh0KDExhYmVsUmVxdWVzdBINCgVsYWJlbBgBIAEoCSIiChFSZW5hbWVTbmlwUmVxdWVzdBINCgV0aXRsZRgBIAEoCULBAQoVY29tLnNuaXB3aXNlLmxvY2FsLnYxQgxMaWJyYXJ5UHJvdG9QAVo0Z2l0aHViLmNvbS9zbmlwd2lzZS9nZW4vZ28vc25pcHdpc2UvbG9jYWwvdjE7bG9jYWx2MaICA1NMWKoCEVNuaXB3aXNlLkxvY2FsLlYxygIRU25pcHdpc2VcTG9jYWxcVjHiAh1Tbmlwd2lzZVxMb2NhbFxWMVxHUEJNZXRhZGF0YeoCE1NuaXB3aXNlOjpMb2NhbDo6VjFiBnByb3RvMw");
 
 /**
  * The loopback bridge is private to one signed-in desktop session.
@@ -85,6 +85,11 @@ export type LocalFolder = Message<"snipwise.local.v1.LocalFolder"> & {
    * @generated from field: string name = 2;
    */
   name: string;
+
+  /**
+   * @generated from field: string parent_id = 3;
+   */
+  parentId: string;
 };
 
 /**
@@ -141,6 +146,11 @@ export type CreateFolderRequest = Message<"snipwise.local.v1.CreateFolderRequest
    * @generated from field: string name = 1;
    */
   name: string;
+
+  /**
+   * @generated from field: string parent_id = 2;
+   */
+  parentId: string;
 };
 
 /**

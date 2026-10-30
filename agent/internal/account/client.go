@@ -55,14 +55,22 @@ type savedSession struct {
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
-// New accepts only the loopback control-plane API. Credentials never enter the
-// embedded browser's storage or a remote SnipWise-hosted clip path.
+// New accepts a loopback test API or a TLS-protected hosted control plane.
+// Credentials never enter the embedded browser's storage or a clip data path.
 func New(base string, secure secrets.Store) (*Client, error) {
-	u, err := url.Parse(strings.TrimRight(base, "/"))
-	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "" || u.RawQuery != "" || u.Fragment != "" || u.Path != "" {
-		return nil, errors.New("account: local API URL must be http://127.0.0.1:port")
+	u, err := url.Parse(strings.TrimSuffix(strings.TrimSpace(base), "/"))
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" {
+		return nil, errors.New("account: API URL must be a loopback HTTP or hosted HTTPS origin")
 	}
-	return &Client{base: u.String(), http: &http.Client{Timeout: 20 * time.Second}, secrets: secure}, nil
+	loopback := u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost") && u.Port() != ""
+	if !loopback && u.Scheme != "https" {
+		return nil, errors.New("account: API URL must be a loopback HTTP or hosted HTTPS origin")
+	}
+	return &Client{base: u.String(), http: &http.Client{
+		Timeout: 20 * time.Second,
+		// Never forward account credentials through an HTTP or cross-origin redirect.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}, secrets: secure}, nil
 }
 
 func NewRecoveryPhrase() (string, error) {
@@ -131,13 +139,13 @@ func (c *Client) request(ctx context.Context, method, path string, body any, acc
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("account: local API unavailable: %w", err)
+		return fmt.Errorf("account: API unavailable: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		message, readErr := io.ReadAll(io.LimitReader(resp.Body, 256))
 		if readErr != nil {
-			return fmt.Errorf("account: local API returned HTTP %d: %w", resp.StatusCode, readErr)
+			return fmt.Errorf("account: API returned HTTP %d: %w", resp.StatusCode, readErr)
 		}
 		apiErr := &APIError{Status: resp.StatusCode, Message: strings.TrimSpace(string(message))}
 		// A 503 usually means the control plane cannot use its database; its

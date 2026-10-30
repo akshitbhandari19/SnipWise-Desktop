@@ -27,6 +27,33 @@ func (m memorySecrets) Get(key string) (string, error) {
 func (m memorySecrets) Set(key, value string) error { m[key] = value; return nil }
 func (m memorySecrets) Delete(key string) error     { delete(m, key); return nil }
 
+func TestAccountAPIOrigin(t *testing.T) {
+	for _, tc := range []struct {
+		url  string
+		want bool
+	}{
+		{"http://127.0.0.1:8080", true},
+		{"http://localhost:8080/", true},
+		{"https://snipwise-api.onrender.com", true},
+		{"https://api.example.com:8443/", true},
+		{"http://api.example.com", false},
+		{"http://127.0.0.1", false},
+		{"http://127.0.0.2:8080", false},
+		{"https://user:pass@api.example.com", false},
+		{"https://api.example.com/path", false},
+		{"https://api.example.com?token=secret", false},
+		{"https://api.example.com#fragment", false},
+		{"https://", false},
+	} {
+		t.Run(tc.url, func(t *testing.T) {
+			_, err := New(tc.url, memorySecrets{})
+			if (err == nil) != tc.want {
+				t.Fatalf("New(%q) error = %v, want accepted = %t", tc.url, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestRecoveryAndEnrollmentOnSecondDevice(t *testing.T) {
 	phrase, err := NewRecoveryPhrase()
 	if err != nil {

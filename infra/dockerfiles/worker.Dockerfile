@@ -7,6 +7,7 @@ WORKDIR /src
 
 COPY go.work ./
 COPY pkg/go.mod ./pkg/
+COPY gen/go/go.mod ./gen/go/
 COPY services/api/go.mod ./services/api/
 COPY services/worker/go.mod ./services/worker/
 COPY services/sync-gw/go.mod ./services/sync-gw/
@@ -15,6 +16,7 @@ COPY agent/go.mod ./agent/
 RUN go mod download
 
 COPY pkg/ ./pkg/
+COPY gen/go/ ./gen/go/
 COPY services/worker/ ./services/worker/
 
 ARG VERSION=dev

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"image"
-	"image/color"
 	"image/png"
 	"log/slog"
 	"os"
@@ -21,6 +20,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	xdraw "golang.org/x/image/draw"
 
 	"github.com/gogpu/systray"
 	webview "github.com/jchv/go-webview2"
@@ -329,18 +330,8 @@ func trayIcon() []byte {
 		return nil
 	}
 	img := image.NewNRGBA(image.Rect(0, 0, 32, 32))
-	bounds := source.Bounds()
-	for y := 0; y < 32; y++ {
-		for x := 0; x < 32; x++ {
-			sx := bounds.Min.X + x*bounds.Dx()/32
-			sy := bounds.Min.Y + y*bounds.Dy()/32
-			r, g, b, _ := source.At(sx, sy).RGBA()
-			brightness := uint8((r + g + b) / 3 >> 8)
-			if brightness > 24 {
-				img.SetNRGBA(x, y, color.NRGBA{R: 250, G: 248, B: 243, A: brightness})
-			}
-		}
-	}
+	// Use the same black tile and white clipboard as the executable icon.
+	xdraw.CatmullRom.Scale(img, img.Bounds(), source, source.Bounds(), xdraw.Src, nil)
 	var out bytes.Buffer
 	if err := png.Encode(&out, img); err != nil {
 		return nil

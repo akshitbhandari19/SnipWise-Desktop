@@ -2355,20 +2355,20 @@ body {
   font: 550 14px/1 "Bricolage Grotesque", sans-serif;
 }
 
-.sidebar-folder-row { position: relative; display: flex; align-items: center; min-width: 0; padding-right: 46px; }
-.sidebar-folder-row .folder-item { min-width: 0; flex: 1; gap: 7px; padding-inline: 8px; }
+.sidebar-folder-row { position: relative; display: flex; align-items: center; min-width: 0; }
+.sidebar-folder-row .folder-item { min-width: 0; flex: 1; gap: 7px; padding-left: calc(8px + var(--folder-indent, 0px)); padding-right: 12px; }
 .sidebar-folder-row .folder-disclosure { flex: none; width: 14px; margin: 0; display: grid; place-items: center; }
 .sidebar-folder-row .folder-disclosure svg { transition: transform .18s ease; }
 .sidebar-folder-row .folder-disclosure svg.is-collapsed { transform: rotate(-90deg); }
 .sidebar-folder-row .folder-row-name { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; font: inherit; }
-.sidebar-folder-row .folder-row-count { min-width: 3ch; margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }
-.folder-add-child, .folder-rename { position: absolute; right: 0; flex: none; width: 23px; height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ink-muted); opacity: 0; pointer-events: none; }
-.folder-rename { right: 23px; }
+.sidebar-folder-row .folder-row-count { min-width: 3ch; margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; transition: opacity .12s ease; }
+.sidebar-folder-row.has-folder-actions:hover .folder-row-count, .sidebar-folder-row.has-folder-actions:focus-within .folder-row-count { opacity: 0; }
+.folder-add-child, .folder-rename { position: absolute; right: 8px; flex: none; width: 23px; height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ink-muted); opacity: 0; pointer-events: none; }
+.folder-rename { right: 31px; }
 .sidebar-folder-row:hover .folder-add-child, .sidebar-folder-row:hover .folder-rename, .sidebar-folder-row:focus-within .folder-add-child, .sidebar-folder-row:focus-within .folder-rename { opacity: 1; pointer-events: auto; }
 .folder-add-child:hover, .folder-rename:hover { background: var(--surface-hover); color: var(--ink); }
 .folder-tree-option { min-width: 0; display: inline-flex; align-items: center; gap: 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .folder-tree-option svg { flex: none; }
-.move-folder-list button > .folder-tree-option, .dock-folder-list button > .folder-tree-option { flex: 1; }
 .folder-dialog select { width: 100%; min-height: 40px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); }
 .settings-inline-exclusions { width: 100%; min-height: 40px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); }
 .inline-alias-input { display: flex; align-items: center; gap: 7px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface); color: var(--ink); padding-left: 13px; }
@@ -2376,7 +2376,8 @@ body {
 .folder-dialog .inline-alias-input input,
 .folder-dialog .inline-alias-input input:focus { min-width: 0; flex: 1; padding-left: 0; border: 0; background: transparent; outline: 0; box-shadow: none; }
 .inline-hint { margin: 12px 0 0; color: var(--ink-muted); font-size: 12px; }
-.inline-dialog { width: min(100%, 460px); max-height: min(88vh, 720px); overflow-y: auto; }
+.inline-dialog { box-sizing: border-box; width: min(100%, 500px); min-width: 0; max-height: min(calc(100dvh - 24px), 760px); overflow-x: hidden; overflow-y: auto; }
+.inline-dialog form, .inline-clip-order, .inline-picker { min-width: 0; }
 .inline-clip-order { display: grid; gap: 7px; margin: 16px 0; }
 .inline-clip-row { display: flex; align-items: center; gap: 9px; min-height: 45px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-soft); }
 .inline-clip-number { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 6px; background: var(--surface-hover); color: var(--ink-muted); font-size: 11px; }
@@ -2413,7 +2414,8 @@ body {
 .inline-picker-panel { margin-top: 7px; padding: 9px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface); box-shadow: 0 12px 28px -20px rgba(8, 17, 25, .32); }
 .inline-picker-search { display: flex !important; align-items: center; gap: 8px; margin: 0 0 9px !important; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); color: var(--ink-muted); }
 .folder-dialog .inline-picker-search input, .folder-dialog .inline-picker-search input:focus, .inline-picker-search input { width: 100%; height: 35px; min-width: 0; padding: 0; border: 0; background: transparent; outline: 0; box-shadow: none; color: var(--ink); font-size: 12px; }
-.inline-picker-results { display: grid; gap: 5px; max-height: 275px; overflow-y: auto; }
+.inline-picker-results { display: grid; gap: 5px; min-width: 0; }
+.inline-picker-more { margin: 3px 4px 0 !important; color: var(--ink-muted); font-size: 11px !important; }
 .inline-picker-option { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; min-height: 58px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-soft); color: var(--ink); text-align: left; }
 .inline-picker-option:hover, .inline-picker-option:focus-visible { border-color: var(--line-strong); background: var(--surface-hover); }
 .inline-picker-copy { display: block; min-width: 0; flex: 1; }
@@ -2444,12 +2446,12 @@ body {
 }
 
 .sidebar-new-folder {
-  width: calc(100% - 6px);
+  width: 100%;
   min-height: 40px;
   display: flex;
   align-items: center;
   gap: 9px;
-  margin: 10px 3px 0;
+  margin: 10px 0 0;
   padding: 0 11px;
   border: 1px dashed var(--line-strong);
   border-radius: 9px;
@@ -3339,8 +3341,8 @@ body {
   z-index: 12;
   right: 105px;
   bottom: calc(100% + 7px);
-  width: 212px;
-  max-height: min(245px, calc(100vh - 60px));
+  width: 248px;
+  max-height: min(340px, calc(100vh - 60px));
   overflow-y: auto;
   padding: 5px;
   border: 1px solid var(--line-strong);
@@ -3367,8 +3369,6 @@ body {
 
 .dock-action-menu button:hover { background: var(--wash); }
 .dock-action-menu button > svg:last-child:not(:first-child) { margin-left: auto; }
-.dock-menu-caption { padding: 7px 8px 3px; color: var(--ink-muted); font-size: 10px; }
-.dock-folder-list { max-height: 90px; overflow-y: auto; }
 .dock-action-menu .dock-menu-danger { color: #bf4545; }
 
 .native-dashboard {
@@ -3780,38 +3780,6 @@ body {
   padding-left: 2px;
 }
 
-.move-folder-list {
-  display: grid;
-  gap: 4px;
-  max-height: 240px;
-  overflow-y: auto;
-  margin-top: 18px;
-}
-
-.move-folder-list button {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  min-height: 36px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ink-secondary);
-  text-align: left;
-}
-
-.move-folder-list button:hover,
-.move-folder-list button.is-current {
-  background: var(--surface-hover);
-  color: var(--ink);
-}
-
-.move-folder-list button > svg:last-child:not(:first-child) {
-  margin-left: auto;
-}
-
 .image-result img {
   width: min(100%, 360px);
   max-height: 260px;
@@ -3946,7 +3914,7 @@ body {
 .settings-group { padding: 23px 25px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
 .settings-group-title { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 20px; color: var(--ink); }
 .settings-group-title > svg { margin-top: 3px; color: var(--ink-secondary); }
-.settings-pal { width: 38px; height: 38px; object-fit: contain; image-rendering: pixelated; flex: none; }
+.settings-pal { width: 56px; height: 56px; object-fit: contain; image-rendering: pixelated; flex: none; }
 .settings-group-title h2 { margin: 0 0 4px; font: 700 18px/1.2 "Bricolage Grotesque", sans-serif; }
 .settings-group-title p,
 .settings-note { margin: 0; color: var(--ink-muted); font: 400 12px/1.5 "Bricolage Grotesque", sans-serif; }
@@ -4520,12 +4488,63 @@ body {
 .library-selection-actions .button-text { min-height: 31px; }
 .library-selection-actions .is-danger { color: #bf4545; }
 .bulk-action-root { position: relative; }
-.bulk-action-trigger { display: inline-flex; align-items: center; gap: 5px; }
+.bulk-action-trigger { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding-inline: 10px; white-space: nowrap; }
+.selection-done { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding-inline: 11px; white-space: nowrap; }
 .bulk-action-menu { position: absolute; z-index: 35; top: calc(100% + 7px); right: 0; width: 208px; display: grid; gap: 2px; padding: 6px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface-raised); box-shadow: var(--shadow-overlay); }
 .bulk-action-menu button { min-height: 34px; display: flex; align-items: center; gap: 9px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); font: 550 12px/1 "Bricolage Grotesque", sans-serif; text-align: left; }
 .bulk-action-menu button:hover:not(:disabled), .bulk-action-menu button:focus-visible { background: var(--surface-hover); }
 .bulk-action-menu button:disabled { opacity: .45; cursor: not-allowed; }
 .bulk-action-menu button.is-danger { color: #bf4545; }
 .snip-card.is-selection-active .card-action-cluster, .snip-card.is-selection-active .card-quick-actions, .snip-card.is-selection-active .card-copy, .snip-card.is-selection-active .card-convert { opacity: 0; pointer-events: none; }
+.selection-mode-trigger { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding-inline: 10px; color: var(--ink); white-space: nowrap; }
+.library-selection-actions .selection-count { padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--surface-soft); color: var(--ink); }
+.snip-card.is-selection-active { cursor: pointer; }
+.snip-card.is-selection-active .card-topline { padding-right: 103px; }
+.card-selection-toggle { position: absolute; z-index: 5; top: 10px; right: 10px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 73px; min-height: 27px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-raised); color: var(--ink); box-shadow: 0 2px 7px rgba(0, 0, 0, .08); font: 650 11px/1 "Bricolage Grotesque", sans-serif; cursor: pointer; }
+.card-selection-toggle:hover, .card-selection-toggle:focus-visible { border-color: var(--ink); outline-offset: 2px; }
+.snip-card.is-selection-active.is-selected .card-selection-toggle { border-color: var(--ink); background: var(--ink); color: var(--canvas); }
+.snip-card.is-selection-active.is-selected { outline: 2px dashed var(--ink); outline-offset: 3px; border-color: var(--ink); box-shadow: 0 7px 18px color-mix(in srgb, var(--ink) 14%, transparent); }
+.snip-card.is-layered.is-selection-active.is-selected { outline: none; box-shadow: none; }
+.snip-card.is-layered.is-selection-active.is-selected .card-face { outline: 2px dashed var(--ink); outline-offset: 3px; border-color: var(--ink); box-shadow: 0 9px 20px color-mix(in srgb, var(--ink) 18%, transparent); }
+.snip-card.is-layered.is-selection-active.is-selected:hover .card-face { border-color: var(--ink); }
 .pal-toggle.is-active { color: var(--accent); }
-@media (max-width: 740px) { .library-selection-actions .selection-count { display: none; } .selection-move { width: 122px; } }
+@media (max-width: 740px) { .selection-move { width: 122px; } }
+
+/* One level at a time keeps nested folders readable in the dock and Dashboard. */
+.folder-picker-popover { position: absolute; z-index: 40; top: calc(100% + 7px); right: 0; width: max(100%, 242px); max-height: min(340px, 60vh); overflow-y: auto; padding: 7px; border: 1px solid var(--line-strong); border-radius: 11px; background: var(--surface); box-shadow: var(--shadow-overlay); scrollbar-width: none; }
+.folder-picker-popover::-webkit-scrollbar, .dock-action-menu::-webkit-scrollbar { display: none; }
+.shelf-folder-select .folder-picker-popover, .detail-folder-menu .folder-picker-popover { left: 0; right: auto; }
+.native-dock .shelf-folder-select .folder-picker-popover { max-height: min(210px, calc(100vh - 128px)); }
+.dock-action-menu { scrollbar-width: none; }
+.folder-picker-all { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 34px; padding: 0 9px; border: 0; border-radius: 7px; background: transparent; color: var(--ink-secondary); text-align: left; font: 550 12px/1 "Bricolage Grotesque", sans-serif; }
+.folder-picker-all > span { flex: 1; min-width: 0; }
+.folder-picker-all:hover, .folder-picker-all.is-current { background: var(--surface-hover); color: var(--ink); }
+.folder-dialog .folder-parent-label { display: block; margin: 14px 0 8px; font: 600 12px/1 "Bricolage Grotesque", sans-serif; }
+.folder-parent-picker .select-trigger { width: 100%; min-height: 40px; padding-inline: 11px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); }
+.folder-parent-picker .folder-picker-popover { left: 0; right: auto; width: 100%; max-height: min(260px, 45vh); }
+.folder-browser { min-width: 0; }
+.folder-browser-heading { display: flex; align-items: center; gap: 7px; min-width: 0; min-height: 34px; padding: 4px 7px; border-bottom: 1px solid var(--line); color: var(--ink); }
+.folder-browser-heading > span { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 680 12px/1 "Bricolage Grotesque", sans-serif; }
+.folder-browser-heading small { flex: 1; min-width: 0; overflow: hidden; color: var(--ink-muted); font: 450 10px/1 "Bricolage Grotesque", sans-serif; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.folder-browser .folder-browser-back { flex: none; width: 25px; min-height: 25px; padding: 0; justify-content: center; border-radius: 6px; }
+.folder-browser-rows { display: grid; gap: 2px; padding-top: 4px; }
+.folder-browser-row { display: flex; align-items: center; min-width: 0; gap: 2px; border-radius: 7px; }
+.folder-browser .folder-browser-choose, .folder-browser .folder-browser-here { display: flex; flex: 1; align-items: center; gap: 9px; min-width: 0; width: 100%; min-height: 34px; padding: 4px 8px; border: 0; border-radius: 7px; background: transparent; color: var(--ink-secondary); text-align: left; font: 550 12px/1.2 "Bricolage Grotesque", sans-serif; }
+.folder-browser .folder-browser-choose span, .folder-browser .folder-browser-here span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-browser .folder-browser-enter { flex: none; width: 20px; min-height: 30px; margin-right: -4px; padding: 0; justify-content: center; border: 0; border-radius: 6px; background: transparent; color: var(--ink-muted); }
+.folder-browser .folder-browser-choose:hover, .folder-browser .folder-browser-here:hover, .folder-browser .folder-browser-enter:hover, .folder-browser .folder-browser-choose.is-current, .folder-browser .folder-browser-here.is-current { background: var(--surface-hover); color: var(--ink); }
+.folder-browser .folder-browser-here { margin-top: 4px; border-bottom: 1px solid var(--line); border-radius: 0; }
+.folder-browser-empty { margin: 8px !important; color: var(--ink-muted); font-size: 11px !important; }
+.move-dialog { box-sizing: border-box; max-height: calc(100dvh - 32px); overflow-y: auto; }
+.move-folder-browser { margin-top: 12px; }
+.dock-folder-browser { margin: 4px 0; border-block: 1px solid var(--line); }
+
+/* Keep small controls quiet on hover; their label or icon color provides feedback. */
+.folder-label button:hover,
+.folder-add-child:hover,
+.folder-rename:hover,
+.folder-browser .folder-browser-back:hover,
+.folder-browser .folder-browser-enter:hover,
+.shelf-icon:hover,
+.shelf-icon.is-active { background: transparent; box-shadow: none; }
+.folder-browser .folder-browser-enter:hover { color: var(--ink); }

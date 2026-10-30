@@ -32,7 +32,7 @@ import (
 var palPNG []byte
 
 const (
-	palHeightDIP = 92 // character height at 100% scaling
+	palHeightDIP = 112 // character height at 100% scaling
 	palMarginDIP = 14
 	palRopeDIP   = 30 // string length when hanging from a top corner
 	palGrabDIP   = 8  // string length while dangling from the cursor

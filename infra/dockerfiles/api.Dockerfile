@@ -4,7 +4,7 @@
 # own a tray icon; the agent ships as a native installer. See PROJECT.md §3.
 
 # ---- build ----------------------------------------------------------------
-FROM golang:1.25-alpine AS build
+FROM golang:1.26-alpine AS build
 
 WORKDIR /src
 

@@ -1,0 +1,11 @@
+SnipWise beta setup
+
+SnipWise saves your clipboard history on this Windows account. You can use
+local capture and the Dashboard without signing in.
+
+Google Drive sync is optional. If you turn it on later in the app, save the
+24 recovery words it gives you. Those words unlock your encrypted clips on
+another PC; SnipWise cannot recover them for you.
+
+After installation, launch SnipWise and open Dashboard > Settings to choose
+your theme, shortcuts, background startup, and sync preferences.

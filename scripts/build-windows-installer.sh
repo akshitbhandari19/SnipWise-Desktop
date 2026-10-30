@@ -17,6 +17,6 @@ mkdir -p "$output"
 "$iscc" "/DMyVersion=$version" "/DBundleDir=$(wslpath -w "$bundle")" "/DWebView2Bootstrapper=$(wslpath -w "$bootstrapper")" "/DOutputDir=$(wslpath -w "$output")" "$(wslpath -w "$repo_root/installer/SnipWise.iss")"
 installer="$output/SnipWise-Setup-$version-x64.exe"
 [[ -s "$installer" ]] || { echo "Installer compilation did not produce the expected file" >&2; exit 1; }
-sha256sum "$installer" > "$installer.sha256"
+(cd "$output" && sha256sum "$(basename "$installer")" > "$(basename "$installer").sha256")
 echo "Local unsigned installer: $installer"
 echo "Checksum: $installer.sha256"

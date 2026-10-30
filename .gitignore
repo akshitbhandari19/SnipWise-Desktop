@@ -24,6 +24,8 @@ apps/desktop/src-tauri/gen/
 snip_assets/
 
 # Env / secrets
+.env
+.env.*
 !.env.example
 *.pem
 *.key
@@ -40,6 +42,7 @@ design-previews/
 docs/firstplan_supaste.md
 
 # Editor / OS
+.vscode/*
 !.vscode/extensions.json
 .idea/
 .DS_Store

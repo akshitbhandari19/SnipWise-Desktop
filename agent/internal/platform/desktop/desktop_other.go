@@ -46,6 +46,7 @@ func (*Host) SetPreferredShortcut(string)                            {}
 func (*Host) SetStartHidden(bool)                                    {}
 func (*Host) SetMascot(bool, string)                                 {}
 func (*Host) SetMascotCornerHandler(func(string))                    {}
+func (*Host) SetMascotToggleHandler(func())                          {}
 func (*Host) SetInlineLookup(func(string) (InlineClip, bool, error)) {}
 func (*Host) SetInlineImageRestore(func(string) error)               {}
 func (*Host) SetInlinePauseHandler(func())                           {}

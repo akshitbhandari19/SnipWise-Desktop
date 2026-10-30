@@ -2,7 +2,7 @@
   "name": "snipwise",
   "version": "0.1.0",
   "private": true,
-  "description": "Snipwise \u2014 local-first clipboard manager. Go agent + Go services, TypeScript frontends.",
+  "description": "Snipwise — local-first clipboard manager. Go agent + Go services, TypeScript frontends.",
   "license": "MIT",
   "packageManager": "bun@1.4.0",
   "engines": {
@@ -19,8 +19,6 @@
   },
   "devDependencies": {
     "@types/bun": "^1.4.0",
-    "dotenv": "^8.2.0",
-    "node-fetch": "^3.3.2",
     "typescript": "^5.6.3"
   }
 }

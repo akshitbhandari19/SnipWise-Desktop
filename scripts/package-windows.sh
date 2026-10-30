@@ -18,7 +18,7 @@ fi
 "$bun_bin" run --cwd apps/agent-ui build
 bundle_name="${SNIPWISE_BUNDLE_NAME:-SnipWise-Windows-Test}"
 case "$bundle_name" in
-  ""|*[!A-Za-z0-9-]*) echo "Invalid bundle name" >&2; exit 1 ;;
+  ""|*[!A-Za-z0-9_-]*) echo "Invalid bundle name" >&2; exit 1 ;;
 esac
 bundle="$repo_root/dist/$bundle_name"
 rm -rf "$bundle/www"

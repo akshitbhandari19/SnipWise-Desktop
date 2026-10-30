@@ -1,6 +1,7 @@
 package ipc
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,6 +15,25 @@ import (
 type settingsResponse struct {
 	store.Settings
 	ActiveShortcut string `json:"activeShortcut"`
+}
+
+// ToggleMascot persists the tray menu's visibility change, so a hidden pal can
+// always be restored without opening Settings.
+func (s *Server) ToggleMascot(ctx context.Context) (store.Settings, error) {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	settings, err := s.store.GetSettings(ctx)
+	if err != nil {
+		return store.Settings{}, err
+	}
+	settings.MascotEnabled = !settings.MascotEnabled
+	if err := s.store.SaveSettings(ctx, settings); err != nil {
+		return store.Settings{}, err
+	}
+	if s.setMascot != nil {
+		s.setMascot(settings.MascotEnabled, settings.MascotCorner)
+	}
+	return settings, nil
 }
 
 func (s *Server) writeSettings(w http.ResponseWriter, settings store.Settings) {

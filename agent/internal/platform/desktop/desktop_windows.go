@@ -175,6 +175,7 @@ type Host struct {
 	mascotEnabled      bool
 	mascotCorner       string
 	onMascotCorner     func(string)
+	onMascotToggle     func()
 	snipDragMu         sync.Mutex
 	snipDragQueue      []snipDragRequest
 	snipDragSeq        uint64
@@ -271,7 +272,7 @@ func (h *Host) SetMascot(enabled bool, corner string) {
 		return
 	}
 	if running {
-		created := newPixelPal(corner, callback, h.ShowShelf)
+		created := newPixelPal(corner, callback, h.ShowShelf, h.OpenDashboardSettings, h.toggleMascot)
 		if created == nil {
 			return
 		}
@@ -287,6 +288,12 @@ func (h *Host) SetMascot(enabled bool, corner string) {
 	}
 }
 func (h *Host) SetMascotCornerHandler(fn func(string)) { h.onMascotCorner = fn }
+func (h *Host) SetMascotToggleHandler(fn func())       { h.onMascotToggle = fn }
+func (h *Host) toggleMascot() {
+	if h.onMascotToggle != nil {
+		h.onMascotToggle()
+	}
+}
 
 // SetShortcut rebinds on the thread that owns RegisterHotKey. The previous
 // binding remains active when Windows rejects the new chord.
@@ -355,6 +362,7 @@ func (h *Host) Show(ctx context.Context) error {
 		menu := systray.NewMenu()
 		menu.Add("Open dock", h.ShowShelf)
 		menu.Add("Open dashboard", h.OpenDashboard)
+		menu.Add("Show / hide pixel pal", h.toggleMascot)
 		menu.AddSeparator()
 		menu.Add("Pause inline shortcuts", func() {
 			if h.onInlinePause != nil {
@@ -381,7 +389,7 @@ func (h *Host) Show(ctx context.Context) error {
 	h.toast = newCaptureToast()
 	h.handle = newDragHandle(h.handlePayload, h.handleClick)
 	if h.mascotEnabled && h.mascot == nil {
-		h.mascot = newPixelPal(h.mascotCorner, h.onMascotCorner, h.ShowShelf)
+		h.mascot = newPixelPal(h.mascotCorner, h.onMascotCorner, h.ShowShelf, h.OpenDashboardSettings, h.toggleMascot)
 	}
 	h.mu.Unlock()
 	return nil
@@ -828,7 +836,11 @@ func (h *Host) dispatchDashboard(fn func(webview.WebView)) {
 
 // OpenDashboard owns a second UI thread and message loop. Closing the normal
 // dashboard window cannot destroy the resident, hotkey-ready dock.
-func (h *Host) OpenDashboard() {
+func (h *Host) OpenDashboard() { h.openDashboard(false) }
+
+func (h *Host) OpenDashboardSettings() { h.openDashboard(true) }
+
+func (h *Host) openDashboard(settings bool) {
 	h.mu.Lock()
 	if h.dashboard != nil {
 		view := h.dashboard
@@ -839,6 +851,9 @@ func (h *Host) OpenDashboard() {
 				h.placeDashboardInWorkArea(uintptr(view.Window()))
 			}
 			foregroundWindow.Call(uintptr(view.Window()))
+			if settings {
+				view.Eval("window.dispatchEvent(new Event('snipwise-open-settings'))")
+			}
 			if h.onVisible != nil {
 				h.onVisible(platform.WindowMain, true)
 			}
@@ -870,6 +885,9 @@ func (h *Host) OpenDashboard() {
 		h.dashboardWndProc, _, _ = setWindowLongPtr.Call(uintptr(view.Window()), gwlpWndProc, h.dashboardCallback)
 		view.Init("window.__SNIPWISE__={token:" + strconv.Quote(h.token) + ",shortcut:" + strconv.Quote(h.Shortcut()) + "};")
 		dashboardURL := h.url + "/?surface=dashboard"
+		if settings {
+			dashboardURL += "&view=settings"
+		}
 		view.Navigate(dashboardURL)
 		h.expandDashboard(uintptr(view.Window()))
 		foregroundWindow.Call(uintptr(view.Window()))

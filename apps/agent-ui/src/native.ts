@@ -210,6 +210,10 @@ export async function createFolder(name: string, parentId = ""): Promise<void> {
   await request("/v1/folders", toJson(CreateFolderRequestSchema, create(CreateFolderRequestSchema, { name, parentId })));
 }
 
+export async function renameFolder(id: string, name: string): Promise<void> {
+  await request(`/v1/folders/${encodeURIComponent(id)}/rename`, toJson(CreateFolderRequestSchema, create(CreateFolderRequestSchema, { name })));
+}
+
 export interface InlineShortcut { snipId: string; alias: string; snipIds: string[] }
 export async function loadInlineShortcuts(): Promise<InlineShortcut[]> {
   return (await (await request("/v1/inline-shortcuts")).json()) as InlineShortcut[];

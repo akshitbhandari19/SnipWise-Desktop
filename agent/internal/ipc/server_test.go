@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"image"
 	"image/color"
 	"image/png"
@@ -132,6 +133,14 @@ func TestPrivateBridgeReadsAndMutatesLocalLibrary(t *testing.T) {
 	if status, body := call("/v1/settings", "GET", "", server.URL(), server.Token()); status != 200 || !strings.Contains(body, `"retention":"never"`) {
 		t.Fatalf("default settings: %d %s", status, body)
 	}
+	var mascotVisible bool
+	server.SetMascotControls(func(enabled bool, _ string) { mascotVisible = enabled })
+	if next, err := server.ToggleMascot(ctx); err != nil || next.MascotEnabled || mascotVisible {
+		t.Fatalf("hide pixel pal: enabled=%t visible=%t err=%v", next.MascotEnabled, mascotVisible, err)
+	}
+	if next, err := server.ToggleMascot(ctx); err != nil || !next.MascotEnabled || !mascotVisible {
+		t.Fatalf("restore pixel pal: enabled=%t visible=%t err=%v", next.MascotEnabled, mascotVisible, err)
+	}
 	if status, body := call("/v1/settings", "POST", `{"theme":"dark","shortcut":"Ctrl+Alt+V","retention":"6m","startAtLogin":false}`, server.URL(), server.Token()); status != 200 || !strings.Contains(body, `"activeShortcut":"Ctrl+Alt+V"`) || startupEnabled {
 		t.Fatalf("save settings: %d %s startup=%t", status, body, startupEnabled)
 	}
@@ -176,8 +185,24 @@ func TestPrivateBridgeReadsAndMutatesLocalLibrary(t *testing.T) {
 	if copyResponse.StatusCode != http.StatusNoContent || !bytes.Equal(copiedPNG, pngBody.Bytes()) {
 		t.Fatalf("copy image: status %d, bytes %d", copyResponse.StatusCode, len(copiedPNG))
 	}
-	if status, _ := call("/v1/folders", "POST", `{"name":"Research"}`, server.URL(), server.Token()); status != 200 {
+	status, folderBody := call("/v1/folders", "POST", `{"name":"Research"}`, server.URL(), server.Token())
+	if status != 200 {
 		t.Fatalf("create folder: %d", status)
+	}
+	var createdFolder struct {
+		Id string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(folderBody), &createdFolder); err != nil || createdFolder.Id == "" {
+		t.Fatalf("decode created folder: %q: %v", folderBody, err)
+	}
+	if status, _ := call("/v1/folders/"+createdFolder.Id+"/rename", "POST", `{"name":"References"}`, server.URL(), server.Token()); status != http.StatusNoContent {
+		t.Fatalf("rename folder: %d", status)
+	}
+	if status, body := call("/v1/library", "GET", "", server.URL(), server.Token()); status != 200 || !strings.Contains(body, `"name":"References"`) || strings.Contains(body, `"name":"Research"`) {
+		t.Fatalf("renamed folder was not in library: %d %s", status, body)
+	}
+	if status, _ := call("/v1/folders/"+createdFolder.Id+"/rename", "POST", `{"name":"Oops","parentId":"`+uuid.NewString()+`"}`, server.URL(), server.Token()); status != http.StatusBadRequest {
+		t.Fatalf("rename unexpectedly changed parent: %d", status)
 	}
 	if status, _ := call("/v1/snips/"+id.String()+"/pin", "POST", `{"value":true}`, server.URL(), server.Token()); status != http.StatusNoContent {
 		t.Fatalf("pin: %d", status)

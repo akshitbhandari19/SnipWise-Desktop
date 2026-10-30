@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import type { CSSProperties, DragEvent, KeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import type { CSSProperties, DragEvent, KeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import {
   ArrowRight,
   ArrowDownToLine,
@@ -38,11 +38,13 @@ import {
   Pin,
   Plus,
   Search,
-	Square,
+  Square,
   Settings,
   SlidersHorizontal,
+  Smile,
   Sun,
   Tag,
+	TextCursorInput,
   Trash2,
   X,
 } from "lucide-react";
@@ -58,7 +60,7 @@ import docsLogo from "simple-icons/icons/googledocs.svg?url";
 import sourceLogos from "virtual:source-logos";
 import mascotImage from "./assets/snipwise-pal.png";
 import { SyncHistoryPanel } from "./SyncHistoryPanel";
-import { accountStatus, changeFlag, changeLabel, cleanupHistory, connectDrive, conversionAction, copyImage, copyText, createFolder, dashboardAction, dockAction, dragImageDataURL, driveStatus, hideWindow, isNative, loadInlineShortcuts, loadInlineStatus, loadLibrary, loadSettings, loginAccount, loginGoogle, logoutAccount, moveSnip, newRecoveryPhrase, openConversion, openDashboard, openShelf, registerAccount, renameSnip, restoreSnip, runSync, saveInlineShortcut, saveSettings, pasteSnip, showDragHandle, hideDragHandle, syncStatus, trashSnip, type AccountStatus, type DriveStatus, type FolderItem, type InlineShortcut, type InlineStatus, type LocalSettings, type SyncStatus } from "./native";
+import { accountStatus, changeFlag, changeLabel, cleanupHistory, connectDrive, conversionAction, copyImage, copyText, createFolder, dashboardAction, dockAction, dragImageDataURL, driveStatus, hideWindow, isNative, loadInlineShortcuts, loadInlineStatus, loadLibrary, loadSettings, loginAccount, loginGoogle, logoutAccount, moveSnip, newRecoveryPhrase, openConversion, openDashboard, openShelf, registerAccount, renameFolder, renameSnip, restoreSnip, runSync, saveInlineShortcut, saveSettings, pasteSnip, showDragHandle, hideDragHandle, syncStatus, trashSnip, type AccountStatus, type DriveStatus, type FolderItem, type InlineShortcut, type InlineStatus, type LocalSettings, type SyncStatus } from "./native";
 import { pngDataUrlToBlob } from "./imageData";
 
 type Theme = "light" | "dark";
@@ -67,6 +69,7 @@ type TypeFilter = SnipType | "all";
 type PriorityFilter = "all" | "pinned" | "starred";
 type Section = "all" | "pinned" | "favorites" | string;
 const inFolderPath = (clipFolder: string, folder: string) => clipFolder === folder || clipFolder.startsWith(`${folder} / `);
+const renamedFolderPath = (path: string, before: string, after: string) => path === before ? after : path.startsWith(`${before} / `) ? after + path.slice(before.length) : path;
 const surfaceMode = new URLSearchParams(window.location.search).get("surface");
 const previewTheme = new URLSearchParams(window.location.search).get("theme");
 
@@ -247,8 +250,9 @@ function InlineClipPicker({ snips, excluded = [], label, onChoose }: { snips: De
 interface SnipCardProps {
   snip: DemoSnip;
   selected?: boolean;
+  selectionActive?: boolean;
   compact?: boolean;
-  onSelect: () => void;
+  onSelect: (event: ReactMouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>) => void;
   onCopy: () => void;
   onPin: () => void;
   onFavorite: () => void;
@@ -269,7 +273,7 @@ interface SnipCardProps {
   layered?: boolean;
 }
 
-function SnipCard({ snip, selected = false, compact = false, onSelect, onCopy, onPin, onFavorite, onMove, onAddLabel, onNewFolder, onRename, onDelete, onConvert, onInline, onDrag, onSync, onPreviewHover, onPick, layered: layeredGrid = false }: SnipCardProps) {
+function SnipCard({ snip, selected = false, selectionActive = false, compact = false, onSelect, onCopy, onPin, onFavorite, onMove, onAddLabel, onNewFolder, onRename, onDelete, onConvert, onInline, onDrag, onSync, onPreviewHover, onPick, layered: layeredGrid = false }: SnipCardProps) {
   const layered = layeredGrid && !compact;
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -281,20 +285,20 @@ function SnipCard({ snip, selected = false, compact = false, onSelect, onCopy, o
   }, [menuOpen]);
   return (
     <article
-      className={`snip-card type-${snip.type} ${selected ? "is-selected" : ""} ${compact ? "snip-card-compact" : ""} ${layered ? "is-layered" : ""}`}
+      className={`snip-card type-${snip.type} ${selected ? "is-selected" : ""} ${selectionActive ? "is-selection-active" : ""} ${compact ? "snip-card-compact" : ""} ${layered ? "is-layered" : ""}`}
       tabIndex={0}
       role="button"
       title={snip.type === "image" ? "Drag image as a PNG file" : "Drag clip into another app"}
       aria-label={`${typeLabels[snip.type]} clip: ${snip.title}`}
       aria-pressed={selected}
-      draggable
-      onDragStart={onDrag}
+      draggable={!selectionActive}
+      onDragStart={selectionActive ? event => event.preventDefault() : onDrag}
       onClick={onSelect}
       onDoubleClick={onPick}
       onKeyDown={(event: KeyboardEvent<HTMLElement>) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
-          onSelect();
+          onSelect(event);
         }
       }}
     >
@@ -314,7 +318,7 @@ function SnipCard({ snip, selected = false, compact = false, onSelect, onCopy, o
       </div>
       <div className="card-visual" onPointerEnter={onPreviewHover ? event => onPreviewHover(event.currentTarget) : undefined}>{layered ? <DashboardCardPreview snip={snip} /> : <SnipVisual snip={snip} compact={compact} />}</div>
       <div className="card-bottom">
-        <div className="card-heading">
+        <div className="card-heading" onPointerEnter={onPreviewHover ? event => onPreviewHover(event.currentTarget) : undefined}>
           <h3 title={snip.title}>{snip.title}</h3>
         </div>
         {!compact && !layered && <p className="card-description">{snip.type === "text" ? snip.content : snip.type === "code" ? `${snip.language ?? "Code"} snippet, ready to reuse.` : snip.type === "link" ? new URL(snip.content).hostname : snip.type === "color" ? `${snip.content.toUpperCase()} · saved color` : "Image saved to your library."}</p>}
@@ -337,6 +341,42 @@ function FilterChips({ value, onChange, counts, includeAll = true }: { value: Ty
       {typeOrder.map(type => <button key={type} type="button" className={`filter-chip type-${type} ${value === type ? "is-active" : ""}`} onClick={() => onChange(type)}><TypeIcon type={type} size={13} />{typeLabels[type]} <span>{counts[type]}</span></button>)}
     </div>
   );
+}
+
+function SelectionMove({ items, onMove }: { items: FolderItem[]; onMove: (folder: string) => void }) {
+  return <SelectMenu label="Move selected clips to folder" value="" options={[{ value: "", label: "Move to folder" }, { value: "Unfiled", label: "Unfiled" }, ...items.map(folder => ({ value: folder.path, label: folder.path, name: folder.name, depth: folder.depth }))]} onChange={folder => { if (folder) onMove(folder); }} icon={FolderInput} className="selection-move" />;
+}
+
+function BulkActionMenu({ count, allFavorite, allPinned, busy, onLabel, onInline, onFavorite, onPin, onDelete }: {
+  count: number;
+  allFavorite: boolean;
+  allPinned: boolean;
+  busy: boolean;
+  onLabel: () => void;
+  onInline: () => void;
+  onFavorite: () => void;
+  onPin: () => void;
+  onDelete: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: PointerEvent) => { if (!rootRef.current?.contains(event.target as Node)) setOpen(false); };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [open]);
+  const choose = (action: () => void) => { setOpen(false); action(); };
+  return <div ref={rootRef} className="bulk-action-root" onKeyDown={event => { if (event.key === "Escape" && open) { event.stopPropagation(); setOpen(false); } }}>
+    <button type="button" className="button-text bulk-action-trigger" aria-haspopup="menu" aria-expanded={open} disabled={busy} onClick={() => setOpen(value => !value)}><MoreHorizontal size={16} /> Actions <ChevronDown size={14} /></button>
+    {open && <div className="bulk-action-menu" role="menu" aria-label="Selected clip actions">
+      <button type="button" role="menuitem" onClick={() => choose(onLabel)}><Tag size={15} /> Add label</button>
+      <button type="button" role="menuitem" disabled={count > 5} title={count > 5 ? "Select at most five clips" : undefined} onClick={() => choose(onInline)}><Keyboard size={15} /> Create inline shortcut{count > 5 ? " (up to 5)" : ""}</button>
+      <button type="button" role="menuitem" onClick={() => choose(onFavorite)}><Heart size={15} /> {allFavorite ? "Remove from favorites" : "Add to favorites"}</button>
+      <button type="button" role="menuitem" onClick={() => choose(onPin)}><Pin size={15} /> {allPinned ? "Unpin clips" : "Pin clips"}</button>
+      <button type="button" role="menuitem" className="is-danger" onClick={() => choose(onDelete)}><Trash2 size={15} /> Delete clips</button>
+    </div>}
+  </div>;
 }
 
 function EmptyState({ title, detail, action }: { title: string; detail: string; action?: ReactNode }) {
@@ -529,6 +569,7 @@ function CloudCard({ settings, saving, onChange, folderIds }: { settings: LocalS
 
 function SettingsPage({ settings, saving, onChange, onCleanup, folderIds, snips, inlineShortcuts, onEditInline, onRemoveInline }: { settings: LocalSettings; saving: boolean; onChange: (changes: Partial<LocalSettings>) => void; onCleanup: () => void; folderIds: Map<string, string>; snips: DemoSnip[]; inlineShortcuts: InlineShortcut[]; onEditInline: (id: string) => void; onRemoveInline: (id: string) => void }) {
   const [recording, setRecording] = useState(false);
+	const [recordHint, setRecordHint] = useState("");
 	const [page, setPage] = useState<"account" | "sync" | "appearance" | "shortcuts" | "inline" | "cleanup" | "pal" | "startup">("account");
 	const [inlineStatus, setInlineStatus] = useState<InlineStatus | null>(null);
 	useEffect(() => {
@@ -539,30 +580,42 @@ function SettingsPage({ settings, saving, onChange, onCleanup, folderIds, snips,
 		const timer = window.setInterval(refresh, 1500);
 		return () => { active = false; window.clearInterval(timer); };
 	}, [page]);
-	const inlineReason: Record<string, string> = { waiting: "Waiting for ;name then Space", checking: "Checking the focused field", focus_unavailable: "Windows did not report a focused control", input_changed: "Typing continued before expansion", field_not_verified: "This app did not expose a safe editable field", shortcut_not_found: "No saved shortcut matched", focus_changed: "Focus changed before expansion", image_unavailable: "Image could not be restored", clip_unavailable: "Clip content is unavailable", send_failed: "The app did not accept injected input", sent: "Expansion sent to the app" };
+	const inlineReason: Record<string, string> = { waiting: "Waiting for ;name then Space", checking: "Checking the focused field", focus_unavailable: "Windows did not report a focused control", input_changed: "Typing continued before expansion", field_not_verified: "This app did not expose a safe editable field", secure_desktop: "Windows is using a protected desktop", app_unavailable: "Windows could not identify the app", app_excluded: "Shortcuts are excluded in this app", password_field: "Protected field: shortcut skipped", accessibility_unavailable: "Windows accessibility is unavailable", focused_field_unavailable: "Windows could not identify the focused field", password_check_unavailable: "Windows could not verify that this is not a password field", enabled_check_unavailable: "Windows could not verify that this field is enabled", field_disabled: "The focused field is disabled", focus_not_verified: "Windows could not confirm keyboard focus in this editor", focus_property_unavailable: "This app did not provide its focused-element status", focused_element_flag_missing: "Windows could not confirm focus in an editable field", editor_focusability_unavailable: "This app did not provide editor focusability", editor_parent_not_focusable: "The editor container reported that it cannot take focus", control_type_unavailable: "Windows could not identify the focused control type", editor_role_missing: "Windows could not verify a writable text field", shortcut_not_found: "No saved shortcut matched", focus_changed: "Focus changed before expansion", image_unavailable: "Image could not be restored", clip_unavailable: "Clip content is unavailable", send_failed: "The app did not accept injected input", sent: "Expansion sent to the app" };
+	const [inlineReasonCode = "waiting", inlineReasonDetail] = inlineStatus?.reason?.split("|", 2) ?? [];
+	const inlineReasonText = `${inlineReason[inlineReasonCode] ?? "Ready"}${inlineReasonDetail ? ` [${inlineReasonDetail}]` : ""}`;
 	const pages = [
 		{ id: "account", label: "Account", icon: HardDrive, group: "Your account", detail: "Sign in and protect your private library." },
 		{ id: "sync", label: "Google Drive sync", icon: Cloud, group: "Your account", detail: "Choose when encrypted clips move between your devices." },
 		{ id: "appearance", label: "Appearance", icon: Palette, group: "Preferences", detail: "Set the look of the dock and Dashboard." },
 		{ id: "shortcuts", label: "Quick dock", icon: Keyboard, group: "Preferences", detail: "Keep your clipboard a shortcut away." },
-		{ id: "inline", label: "Inline shortcuts", icon: Keyboard, group: "Preferences", detail: "Type a short name to insert saved clips in other apps." },
+		{ id: "inline", label: "Inline shortcuts", icon: TextCursorInput, group: "Preferences", detail: "Type a short name to insert saved clips in other apps." },
 		{ id: "cleanup", label: "History cleanup", icon: Clock3, group: "Preferences", detail: "Choose how long ordinary clips stay on this device." },
 		{ id: "pal", label: "Pixel pal", icon: Heart, group: "Preferences", detail: "Control your screen companion and capture sound." },
 		{ id: "startup", label: "Background", icon: Monitor, group: "Preferences", detail: "Keep SnipWise ready when the windows are closed." },
 	] as const;
 	const activePage = pages.find(item => item.id === page) ?? pages[0];
-  function record(event: KeyboardEvent<HTMLButtonElement>) {
+  useEffect(() => {
     if (!recording) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.key === "Escape") { setRecording(false); return; }
-    const key = event.key.toUpperCase();
-    if (!/^[A-Z]$/.test(key)) return;
-    const parts = [event.ctrlKey && "Ctrl", event.altKey && "Alt", event.shiftKey && "Shift", event.metaKey && "Win"].filter(Boolean);
-    if (!event.metaKey && parts.length < 2) return;
-    setRecording(false);
-    onChange({ shortcut: [...parts, key].join("+") });
-  }
+    const capture = (event: globalThis.KeyboardEvent) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.key === "Escape") { setRecording(false); setRecordHint("Recording cancelled"); return; }
+      if (["Control", "Alt", "Shift", "Meta"].includes(event.key)) return;
+      const key = /^Key[A-Z]$/.test(event.code) ? event.code.slice(3) : event.key.toUpperCase();
+      const parts = [event.ctrlKey && "Ctrl", event.altKey && "Alt", event.shiftKey && "Shift", event.metaKey && "Win"].filter(Boolean);
+      if (!/^[A-Z]$/.test(key) || (!event.metaKey && parts.length < 2)) {
+        setRecordHint("Use a letter with Win, or with two of Ctrl, Alt and Shift.");
+        return;
+      }
+      setRecording(false);
+      setRecordHint("");
+      onChange({ shortcut: [...parts, key].join("+") });
+    };
+    const cancel = () => { setRecording(false); setRecordHint("Recording stopped when SnipWise lost focus."); };
+    window.addEventListener("keydown", capture, true);
+    window.addEventListener("blur", cancel);
+    return () => { window.removeEventListener("keydown", capture, true); window.removeEventListener("blur", cancel); };
+  }, [recording, onChange]);
   const retentionOptions: { value: LocalSettings["retention"]; title: string; detail: string }[] = [
     { value: "never", title: "Never", detail: "Recommended · Keep your history until you delete it." },
     { value: "1y", title: "1 year", detail: "Remove ordinary clips after one year." },
@@ -582,11 +635,11 @@ function SettingsPage({ settings, saving, onChange, onCleanup, folderIds, snips,
       {page === "appearance" && <section className="settings-group"><div className="settings-group-title"><Palette size={18} /><div><h2>Appearance</h2><p>Use the same theme in the dock, Dashboard, and converter.</p></div></div><div className="settings-segments" role="group" aria-label="Color theme">
         {([ ["light", Sun, "Light"], ["dark", Moon, "Dark"], ["system", Monitor, "System"] ] as const).map(([value, Icon, label]) => <button key={value} type="button" className={settings.theme === value ? "is-active" : ""} aria-pressed={settings.theme === value} disabled={saving} onClick={() => onChange({ theme: value })}><Icon size={17} />{label}</button>)}
       </div></section>}
-      {page === "shortcuts" && <section className="settings-group"><div className="settings-group-title"><Keyboard size={18} /><div><h2>Quick dock shortcut</h2><p>Choose a chord that works across your apps.</p></div></div><div className="settings-field-row"><SelectMenu label="Dock shortcut" value={settings.shortcut} options={[{ value: "auto", label: "Auto · Win+V, then Ctrl+Shift+V" }, { value: "Ctrl+Shift+V", label: "Ctrl+Shift+V" }, { value: "Ctrl+Alt+V", label: "Ctrl+Alt+V" }, { value: "Alt+Shift+V", label: "Alt+Shift+V" }, ...(settings.shortcut !== "auto" && !["Ctrl+Shift+V", "Ctrl+Alt+V", "Alt+Shift+V"].includes(settings.shortcut) ? [{ value: settings.shortcut, label: settings.shortcut }] : [])]} onChange={shortcut => onChange({ shortcut })} icon={Keyboard} className="settings-shortcut-select" /><button type="button" className={`shortcut-recorder button-secondary ${recording ? "is-recording" : ""}`} onClick={() => setRecording(true)} onKeyDown={record}>{recording ? "Press shortcut · Esc cancels" : "Record shortcut"}</button></div><label className="settings-toggle-row"><span><strong>Paste after picking</strong><small>Enter or a double-click in the dock pastes the clip into the app you were using, like Win+V. Images included.</small></span><input type="checkbox" checked={settings.pasteOnPick} disabled={saving} onChange={event => onChange({ pasteOnPick: event.target.checked })} /><span className="settings-switch" aria-hidden="true" /></label><p className="settings-note">Active now: <strong>{settings.activeShortcut}</strong>. If Windows or another app owns your choice, your current shortcut stays active.</p></section>}
+      {page === "shortcuts" && <section className="settings-group"><div className="settings-group-title"><Keyboard size={18} /><div><h2>Quick dock shortcut</h2><p>Choose a chord that works across your apps.</p></div></div><div className="settings-field-row"><SelectMenu label="Dock shortcut" value={settings.shortcut} options={[{ value: "auto", label: "Auto · Win+V, then Ctrl+Shift+V" }, { value: "Ctrl+Shift+V", label: "Ctrl+Shift+V" }, { value: "Ctrl+Alt+V", label: "Ctrl+Alt+V" }, { value: "Alt+Shift+V", label: "Alt+Shift+V" }, ...(settings.shortcut !== "auto" && !["Ctrl+Shift+V", "Ctrl+Alt+V", "Alt+Shift+V"].includes(settings.shortcut) ? [{ value: settings.shortcut, label: settings.shortcut }] : [])]} onChange={shortcut => onChange({ shortcut })} icon={Keyboard} className="settings-shortcut-select" /><button type="button" className={`shortcut-recorder button-secondary ${recording ? "is-recording" : ""}`} aria-pressed={recording} disabled={saving} onClick={event => { event.currentTarget.focus(); setRecordHint(""); setRecording(true); }}>{recording ? "Press shortcut · Esc cancels" : "Record shortcut"}</button></div>{recordHint && <p className="settings-note" role="status">{recordHint}</p>}<label className="settings-toggle-row"><span><strong>Paste after picking</strong><small>Enter or a double-click in the dock pastes the clip into the app you were using, like Win+V. Images included.</small></span><input type="checkbox" checked={settings.pasteOnPick} disabled={saving} onChange={event => onChange({ pasteOnPick: event.target.checked })} /><span className="settings-switch" aria-hidden="true" /></label><p className="settings-note">Active now: <strong>{settings.activeShortcut}</strong>. If Windows or another app owns your choice, your current shortcut stays active.</p></section>}
       {page === "inline" && <section className="settings-group inline-settings-group">
         <div className="settings-group-title"><Keyboard size={18} /><div><h2>Inline shortcuts</h2><p>Insert saved clips by typing ;name and Space.</p></div></div>
         <label className="settings-toggle-row"><span><strong>Use inline shortcuts</strong><small>Works in supported editable fields. Password and unknown fields are skipped.</small></span><input type="checkbox" checked={settings.inlineEnabled} disabled={saving} onChange={event => onChange({ inlineEnabled: event.target.checked })} /><span className="settings-switch" aria-hidden="true" /></label>
-		{isNative && <p className="settings-note" role="status">Shortcut check: {inlineStatus?.state === "on" ? `${inlineReason[inlineStatus.reason] ?? "Ready"} · ${inlineStatus.attempts} matches, ${inlineStatus.expanded} sent` : "Off"}. The check never stores what you type.</p>}
+		{isNative && <p className="settings-note inline-status" role="status">Shortcut check: {inlineStatus?.state === "on" ? `${inlineReasonText} · ${inlineStatus.attempts} matches, ${inlineStatus.expanded} sent` : "Off"}. The check never stores what you type.</p>}
         <div className="inline-settings-heading"><strong>Saved shortcuts</strong><span>{inlineShortcuts.length}</span></div>
         {inlineShortcuts.length ? <div className="inline-shortcut-list">{inlineShortcuts.map(shortcut => { const clips = (shortcut.snipIds?.length ? shortcut.snipIds : [shortcut.snipId]).map(id => snips.find(snip => snip.id === id)); return <div className="inline-shortcut-entry" key={shortcut.snipId}><span className="inline-shortcut-alias">;{shortcut.alias}</span><span className="inline-shortcut-thumbs">{clips.slice(0, 3).map((clip, index) => clip ? <InlineClipThumb snip={clip} key={clip.id} /> : <span className="inline-clip-thumb" key={index}><FileText size={15} /></span>)}</span><span className="inline-shortcut-summary"><strong>{clips.length === 1 ? clips[0]?.title ?? "Saved clip" : `${clips.length} clips in order`}</strong><small>{clips.map(clip => clip?.title ?? "Saved clip").join(" · ")}</small></span><button type="button" className="button-text" onClick={() => onEditInline(shortcut.snipId)}>Edit</button><button type="button" className="button-text" onClick={() => onRemoveInline(shortcut.snipId)} aria-label={`Remove ;${shortcut.alias}`}><Trash2 size={14} /></button></div>; })}</div> : <p className="settings-note">No inline shortcuts yet. Choose a clip below or use a clip’s More menu.</p>}
         <div className="inline-settings-create"><InlineClipPicker snips={snips} label="Choose a clip for a new shortcut" onChoose={onEditInline} /></div>
@@ -625,6 +678,13 @@ export function App() {
   const [libraryType, setLibraryType] = useState<TypeFilter>("all");
   const [section, setSection] = useState<Section>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+	const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set()); // Dashboard bulk actions only.
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [bulkLabelOpen, setBulkLabelOpen] = useState(false);
+  const [bulkLabelDraft, setBulkLabelDraft] = useState("");
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [inlineFromSelection, setInlineFromSelection] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(() => Math.max(216, Math.min(340, Number(localStorage.getItem("snipwise-sidebar-width")) || 254)));
   const [view, setView] = useState<"grid" | "list">("grid");
   const [sourceFilter, setSourceFilter] = useState("all");
@@ -636,6 +696,8 @@ export function App() {
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolder, setNewFolder] = useState("");
   const [newFolderParent, setNewFolderParent] = useState("");
+	const [renameFolderTarget, setRenameFolderTarget] = useState<FolderItem | null>(null);
+	const [renameFolderDraft, setRenameFolderDraft] = useState("");
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
   const [conversionOpen, setConversionOpen] = useState(false);
   const [requestedConversionId, setRequestedConversionId] = useState<string | null>(() => new URLSearchParams(window.location.search).get("convert"));
@@ -680,7 +742,18 @@ export function App() {
   const [syncBusy, setSyncBusy] = useState(false);
 	const [syncHistoryOpen, setSyncHistoryOpen] = useState(false);
 	const [syncHistoryVersion, setSyncHistoryVersion] = useState(0);
-  const counts = useCounts(snips);
+  const shelfCountSource = useMemo(() => snips.filter(s =>
+    (shelfFolder === "all" || inFolderPath(s.folder, shelfFolder)) &&
+    (shelfPriority === "all" || (shelfPriority === "pinned" ? s.pinned : s.favorite)) &&
+    matchesQuery(s, shelfQuery)
+  ), [snips, shelfFolder, shelfPriority, shelfQuery]);
+  const libraryCountSource = useMemo(() => snips.filter(s =>
+    (section === "all" || (section === "pinned" && s.pinned) || (section === "favorites" && s.favorite) || inFolderPath(s.folder, section)) &&
+    (libraryFolder === "all" || inFolderPath(s.folder, libraryFolder)) &&
+    (sourceFilter === "all" || s.source === sourceFilter) && matchesQuery(s, libraryQuery)
+  ), [snips, section, libraryFolder, sourceFilter, libraryQuery]);
+  const shelfCounts = useCounts(shelfCountSource);
+  const libraryCounts = useCounts(libraryCountSource);
   const selected = snips.find(s => s.id === selectedId);
   const deleteTarget = snips.find(s => s.id === deleteTargetId);
   const moveTarget = snips.find(s => s.id === moveTargetId);
@@ -688,18 +761,15 @@ export function App() {
   const renameTarget = snips.find(s => s.id === renameTargetId);
   const inlineTarget = snips.find(s => s.id === inlineTargetId);
   const sources = useMemo(() => Array.from(new Set(snips.map(s => s.source))), [snips]);
-  const shelfSnips = useMemo(() => snips.filter(s =>
-    (shelfType === "all" || s.type === shelfType) &&
-    (shelfPriority === "all" || (shelfPriority === "pinned" ? s.pinned : s.favorite)) &&
-    (shelfFolder === "all" || inFolderPath(s.folder, shelfFolder)) &&
-    matchesQuery(s, shelfQuery)
-  ).sort((a, b) => Number(b.pinned) - Number(a.pinned) || Number(b.favorite) - Number(a.favorite)), [snips, shelfType, shelfPriority, shelfFolder, shelfQuery]);
+  const shelfSnips = useMemo(() => shelfCountSource.filter(s => shelfType === "all" || s.type === shelfType)
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0)), [shelfCountSource, shelfType]);
   const activeShelfSnip = shelfSnips.find(s => s.id === selectedId) ?? shelfSnips[0];
   const conversionTarget = conversionOpen && selected ? selected : shelfOpen ? activeShelfSnip : selected;
-  const librarySnips = useMemo(() => snips.filter(s => {
-    const inSection = section === "all" || (section === "pinned" && s.pinned) || (section === "favorites" && s.favorite) || inFolderPath(s.folder, section);
-    return inSection && (libraryType === "all" || s.type === libraryType) && (sourceFilter === "all" || s.source === sourceFilter) && (libraryFolder === "all" || inFolderPath(s.folder, libraryFolder)) && matchesQuery(s, libraryQuery);
-  }).sort((a, b) => sortOrder === "title" ? a.title.localeCompare(b.title) : (sortOrder === "oldest" ? 1 : -1) * ((a.createdAtMs ?? -snips.indexOf(a)) - (b.createdAtMs ?? -snips.indexOf(b)))), [snips, section, libraryType, sourceFilter, libraryFolder, libraryQuery, sortOrder]);
+  const librarySnips = useMemo(() => libraryCountSource.filter(s => libraryType === "all" || s.type === libraryType)
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || (sortOrder === "title" ? a.title.localeCompare(b.title) : (sortOrder === "oldest" ? 1 : -1) * ((a.createdAtMs ?? 0) - (b.createdAtMs ?? 0)))), [libraryCountSource, libraryType, sortOrder]);
+  const selectedSnips = librarySnips.filter(snip => selectedIds.has(snip.id));
+  useEffect(() => { setSelectedIds(new Set()); setSelectionMode(false); }, [section, libraryType, libraryFolder, sourceFilter, libraryQuery]);
+  useEffect(() => { if (isNative && selectionMode) hideDragHandle(); }, [selectionMode]);
 
   useEffect(() => {
     if (!isNative) return;
@@ -788,6 +858,13 @@ export function App() {
 
   useEffect(() => {
     if (!isNative || nativeSurface !== "dashboard") return;
+    const openSettings = () => setSettingsOpen(true);
+    window.addEventListener("snipwise-open-settings", openSettings);
+    return () => window.removeEventListener("snipwise-open-settings", openSettings);
+  }, []);
+
+  useEffect(() => {
+    if (!isNative || nativeSurface !== "dashboard") return;
     const onSync = (event: Event) => {
       const detail = (event as CustomEvent<{ outcome: string; uploadedClips?: number; downloadedClips?: number; uploadedFolders?: number; downloadedFolders?: number }>).detail;
       setSyncHistoryVersion(version => version + 1);
@@ -843,10 +920,14 @@ export function App() {
       if (event.key === "Escape") {
         if (conversionOpen) closeConversion();
         else if (inlineTargetId) setInlineTargetId(null);
+        else if (renameFolderTarget) setRenameFolderTarget(null);
         else if (deleteTargetId) setDeleteTargetId(null);
         else if (moveTargetId) setMoveTargetId(null);
         else if (labelTargetId) setLabelTargetId(null);
+        else if (bulkDeleteOpen) setBulkDeleteOpen(false);
+        else if (bulkLabelOpen) setBulkLabelOpen(false);
         else if (creatingFolder) closeFolderDialog();
+        else if (selectionMode) { setSelectionMode(false); setSelectedIds(new Set()); setSelectedId(null); }
         else if (shelfOpen) closeShelf();
         return;
       }
@@ -904,7 +985,10 @@ export function App() {
       const snip = snips.find(item => item.id === id);
       if (!snip) return;
       setSelectedId(id);
-      if (double) void (nativeSurface === "shelf" ? pickSnip(snip) : copySnip(snip));
+      if (selectionMode && nativeSurface === "dashboard") {
+        if (!double) setSelectedIds(current => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+        hideDragHandle();
+      } else if (double) void (nativeSurface === "shelf" ? pickSnip(snip) : copySnip(snip));
     };
     window.addEventListener("snipwise-handle-click", onHandleClick);
     return () => window.removeEventListener("snipwise-handle-click", onHandleClick);
@@ -950,6 +1034,103 @@ export function App() {
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(""), 2700);
   }
+
+	function selectClip(snip: DemoSnip, event: ReactMouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>) {
+		if (selectionMode) {
+			if (event.shiftKey && selectedId) {
+				const start = librarySnips.findIndex(item => item.id === selectedId);
+				const end = librarySnips.findIndex(item => item.id === snip.id);
+				if (start >= 0 && end >= 0) setSelectedIds(current => new Set([...current, ...librarySnips.slice(Math.min(start, end), Math.max(start, end) + 1).map(item => item.id)]));
+			} else setSelectedIds(current => { const next = new Set(current); if (next.has(snip.id)) next.delete(snip.id); else next.add(snip.id); return next; });
+		}
+		setSelectedId(snip.id);
+	}
+
+	function draggedClipIDs(event: DragEvent<HTMLElement>): string[] {
+		const id = event.dataTransfer.getData("application/x-snipwise-snip-id");
+		return snips.some(snip => snip.id === id) ? [id] : [];
+	}
+
+	async function moveClipsToFolder(ids: string[], folder: string) {
+		const unique = [...new Set(ids)].filter(id => snips.some(snip => snip.id === id));
+		if (!unique.length) return;
+		if (folder !== "Unfiled" && !folderIds.has(folder) && isNative) { showToast("Folder is no longer available; refresh and try again", "error"); return; }
+		if (bulkBusy) return;
+		setBulkBusy(true);
+		try {
+			const failed: string[] = [];
+			for (const id of unique) {
+				if (isNative) try { await moveSnip(id, folderIds.get(folder) ?? ""); } catch { failed.push(id); }
+			}
+			const moved = unique.filter(id => !failed.includes(id));
+			setSnips(current => current.map(snip => moved.includes(snip.id) ? { ...snip, folder } : snip));
+			if (failed.length) setSelectedIds(new Set(failed));
+			else { setSelectedIds(new Set()); setSelectionMode(false); if (selectionMode) setSelectedId(null); }
+			showToast(failed.length ? `${moved.length} of ${unique.length} clips moved; ${failed.length} still selected` : `${moved.length} ${moved.length === 1 ? "clip" : "clips"} moved to ${folder}`, failed.length ? "error" : "default");
+		} finally { setBulkBusy(false); }
+	}
+
+	async function labelSelectedClips() {
+		const label = bulkLabelDraft.trim();
+		if (!label || bulkBusy) return;
+		const clips = snips.filter(snip => selectedIds.has(snip.id));
+		setBulkBusy(true);
+		const failed: string[] = [];
+		const changed: string[] = [];
+		try {
+			for (const clip of clips) {
+				if (clip.labels?.some(existing => existing.toLowerCase() === label.toLowerCase())) continue;
+				try { if (isNative) await changeLabel(clip.id, "add-label", label); changed.push(clip.id); }
+				catch { failed.push(clip.id); }
+			}
+			setSnips(current => current.map(snip => changed.includes(snip.id) ? { ...snip, labels: [...(snip.labels ?? []), label] } : snip));
+			setBulkLabelOpen(false);
+			setBulkLabelDraft("");
+			if (failed.length) setSelectedIds(new Set(failed));
+			else { setSelectedIds(new Set()); setSelectionMode(false); setSelectedId(null); }
+			showToast(failed.length ? `Label added to ${changed.length}; ${failed.length} clips still selected` : `Label added to ${changed.length} ${changed.length === 1 ? "clip" : "clips"}`, failed.length ? "error" : "default");
+		} finally { setBulkBusy(false); }
+	}
+
+	async function deleteSelectedClips() {
+		if (bulkBusy) return;
+		const ids = [...selectedIds].filter(id => snips.some(snip => snip.id === id));
+		setBulkBusy(true);
+		const failed: string[] = [];
+		try {
+			for (const id of ids) {
+				try { if (isNative) await trashSnip(id); }
+				catch { failed.push(id); }
+			}
+			const removed = ids.filter(id => !failed.includes(id));
+			setSnips(current => current.filter(snip => !removed.includes(snip.id)));
+			if (selectedId && removed.includes(selectedId)) setSelectedId(null);
+			setBulkDeleteOpen(false);
+			if (failed.length) setSelectedIds(new Set(failed));
+			else { setSelectedIds(new Set()); setSelectionMode(false); setSelectedId(null); }
+			showToast(failed.length ? `${removed.length} deleted; ${failed.length} clips still selected` : `${removed.length} ${removed.length === 1 ? "clip" : "clips"} deleted`, failed.length ? "error" : "default");
+		} finally { setBulkBusy(false); }
+	}
+
+	async function setSelectedFlag(action: "pin" | "favorite", value: boolean) {
+		if (bulkBusy) return;
+		const clips = selectedSnips.filter(snip => action === "pin" ? snip.pinned !== value : snip.favorite !== value);
+		if (!clips.length) { showToast("Selected clips already have that setting"); return; }
+		setBulkBusy(true);
+		const changed: string[] = [];
+		const failed: string[] = [];
+		try {
+			for (const clip of clips) {
+				try { if (isNative) await changeFlag(clip.id, action, value); changed.push(clip.id); }
+				catch { failed.push(clip.id); }
+			}
+			setSnips(current => current.map(snip => changed.includes(snip.id) ? action === "pin" ? { ...snip, pinned: value } : { ...snip, favorite: value } : snip));
+			if (failed.length) setSelectedIds(new Set(failed));
+			else { setSelectedIds(new Set()); setSelectionMode(false); setSelectedId(null); }
+			const label = action === "pin" ? value ? "pinned" : "unpinned" : value ? "added to favorites" : "removed from favorites";
+			showToast(failed.length ? `${changed.length} ${label}; ${failed.length} clips still selected` : `${changed.length} ${changed.length === 1 ? "clip" : "clips"} ${label}`, failed.length ? "error" : "default");
+		} finally { setBulkBusy(false); }
+	}
 
   async function updateSettings(changes: Partial<LocalSettings>) {
     if (settingsSaving) return;
@@ -1195,15 +1376,65 @@ export function App() {
     showToast(`${name} folder created`);
   }
 
+  async function saveFolderRename() {
+    const target = renameFolderTarget;
+    if (!target) return;
+    const name = renameFolderDraft.trim().replace(/\s+/g, " ");
+    if (!name || name === target.name) { setRenameFolderTarget(null); return; }
+    if (name.includes("/") || name.includes("\\") || name.toLowerCase() === "unfiled") { showToast("Use a folder name without slashes or ‘Unfiled’"); return; }
+    const parentPath = folderItems.find(item => item.id === target.parentId)?.path ?? "";
+    const nextPath = parentPath ? `${parentPath} / ${name}` : name;
+    if (folders.some(folder => folder !== target.path && folder.toLowerCase() === nextPath.toLowerCase())) { showToast("A folder with that name already exists here"); return; }
+    try {
+      if (isNative) {
+        await renameFolder(target.id, name);
+        const snapshot = await loadLibrary();
+        setSnips(snapshot.snips);
+        setFolders(snapshot.folders);
+        setFolderIds(snapshot.folderIds);
+        setFolderItems(snapshot.folderItems);
+      } else {
+        setSnips(current => current.map(snip => ({ ...snip, folder: renamedFolderPath(snip.folder, target.path, nextPath) })));
+        setFolders(current => current.map(folder => renamedFolderPath(folder, target.path, nextPath)));
+        setFolderItems(current => current.map(folder => ({ ...folder, path: renamedFolderPath(folder.path, target.path, nextPath), name: folder.id === target.id ? name : folder.name })));
+        setFolderIds(current => new Map([...current].map(([path, id]) => [renamedFolderPath(path, target.path, nextPath), id])));
+      }
+      setSection(current => renamedFolderPath(current, target.path, nextPath));
+      setLibraryFolder(current => renamedFolderPath(current, target.path, nextPath));
+      setShelfFolder(current => renamedFolderPath(current, target.path, nextPath));
+      setNewFolderParent(current => renamedFolderPath(current, target.path, nextPath));
+      setCollapsedFolders(current => new Set([...current].map(path => renamedFolderPath(path, target.path, nextPath))));
+      setRenameFolderTarget(null);
+      showToast(`Folder renamed to ${name}`);
+    } catch (error) { showToast(error instanceof Error ? error.message : "Could not rename folder"); }
+  }
+
   async function openInline(id: string) {
     if (!isNative) { showToast("Inline shortcuts run in the Windows app"); return; }
     try {
       const shortcuts = await loadInlineShortcuts();
       setInlineShortcuts(shortcuts);
       const current = shortcuts.find(item => item.snipId === id);
+      setInlineFromSelection(false);
       setInlineDraft(current?.alias ?? "");
       setInlineIDsDraft(current?.snipIds?.length ? current.snipIds : [id]);
       setInlineTargetId(id);
+    } catch (error) { showToast(error instanceof Error ? error.message : "Could not load shortcuts"); }
+  }
+
+  async function openInlineForSelection() {
+    const ids = selectedSnips.map(snip => snip.id);
+    if (ids.length === 0 || ids.length > 5) { showToast("Select 1–5 clips for one shortcut"); return; }
+    if (!isNative) { showToast("Inline shortcuts run in the Windows app"); return; }
+    try {
+      const shortcuts = await loadInlineShortcuts();
+      const owner = ids.find(id => !shortcuts.some(shortcut => shortcut.snipId === id));
+      if (!owner) { showToast("These clips already own shortcuts; edit one in Settings"); return; }
+      setInlineShortcuts(shortcuts);
+      setInlineFromSelection(true);
+      setInlineDraft("");
+      setInlineIDsDraft(ids);
+      setInlineTargetId(owner);
     } catch (error) { showToast(error instanceof Error ? error.message : "Could not load shortcuts"); }
   }
 
@@ -1215,6 +1446,7 @@ export function App() {
       await saveInlineShortcut(inlineTargetId, alias, inlineIDsDraft);
       setInlineShortcuts(await loadInlineShortcuts());
       setInlineTargetId(null);
+      if (inlineFromSelection) { setSelectionMode(false); setSelectedIds(new Set()); setSelectedId(null); setInlineFromSelection(false); }
       showToast(alias ? `Inline shortcut ;${alias} saved` : "Inline shortcut removed");
     } catch (error) { showToast(error instanceof Error ? error.message : "Could not save shortcut"); }
     finally { setInlineSaving(false); }
@@ -1230,8 +1462,9 @@ export function App() {
 
   const cardProps = (snip: DemoSnip) => ({
     snip,
-    selected: selectedId === snip.id,
-    onSelect: () => setSelectedId(snip.id),
+    selected: selectionMode ? selectedIds.has(snip.id) : selectedId === snip.id,
+		selectionActive: selectionMode,
+		onSelect: (event: ReactMouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>) => { if (!selectionMode || event.detail < 2) selectClip(snip, event); },
     onCopy: () => void copySnip(snip),
     onPin: () => updateSnip(snip.id, { pinned: !snip.pinned }),
     onFavorite: () => updateSnip(snip.id, { favorite: !snip.favorite }),
@@ -1243,14 +1476,14 @@ export function App() {
     onConvert: () => { if (isNative && nativeSurface === "shelf") void openConversion(snip.id); else { setSelectedId(snip.id); setConversionOpen(true); } },
     onInline: () => void openInline(snip.id),
     onDrag: (event: DragEvent<HTMLElement>) => startDrag(event, snip),
-    onPick: () => void (nativeSurface === "shelf" ? pickSnip(snip) : copySnip(snip)),
-    onPreviewHover: isNative && (nativeSurface === "shelf" || nativeSurface === "dashboard") ? (element: HTMLElement) => showDragHandle(snip.id, nativeSurface, element) : undefined,
+    onPick: () => { if (!selectionMode) void (nativeSurface === "shelf" ? pickSnip(snip) : copySnip(snip)); },
+    onPreviewHover: isNative && (nativeSurface === "shelf" || (nativeSurface === "dashboard" && !selectionMode)) ? (element: HTMLElement) => showDragHandle(snip.id, nativeSurface, element) : undefined,
     onSync: isNative ? () => void syncScope({ snipId: snip.id }, `“${snip.title}”`) : undefined,
     layered: view === "grid" && nativeSurface !== "shelf",
   });
 
   return (
-    <div className={`app-shell ${selected && !settingsOpen ? "has-detail" : ""} ${nativeSurface === "shelf" ? `shelf-only native-dock ${conversionOpen ? "is-converting" : ""}` : ""} ${isNative && nativeSurface === "dashboard" ? "native-dashboard" : ""}`} style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}>
+    <div className={`app-shell ${selected && !selectionMode && !settingsOpen ? "has-detail" : ""} ${nativeSurface === "shelf" ? `shelf-only native-dock ${conversionOpen ? "is-converting" : ""}` : ""} ${isNative && nativeSurface === "dashboard" ? "native-dashboard" : ""}`} style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}>
       {isNative && nativeSurface === "dashboard" && <div className="window-titlebar" onPointerDown={event => { if (event.button === 0 && !(event.target as HTMLElement).closest("button")) void dashboardAction("drag"); }}><Brand compact /><span className="window-titlebar-label">Dashboard</span><div className="window-titlebar-controls"><button type="button" aria-label="Minimize dashboard" title="Minimize" onClick={() => void dashboardAction("minimize")}><Minimize2 size={14} /></button><button type="button" aria-label="Maximize or restore dashboard" title="Maximize or restore" onClick={() => void dashboardAction("maximize")}><Square size={13} /></button><button type="button" className="window-close" aria-label="Close dashboard" title="Close dashboard" onClick={() => void dashboardAction("close")}><X size={15} /></button></div></div>}
       <aside className="sidebar">
         <div className="sidebar-brand"><Brand /><button type="button" className="icon-button sidebar-collapse" aria-label="Open settings" onClick={() => setSettingsOpen(true)}><Settings size={18} /></button></div>
@@ -1262,7 +1495,7 @@ export function App() {
         </nav>
         <div className="sidebar-group-label folder-label"><span>Folders</span><button type="button" aria-label="Create folder" title="Create folder" onClick={() => setCreatingFolder(true)}><Plus size={16} /></button></div>
         <nav className="sidebar-nav" aria-label="Folders">
-          {[{ id: "", name: "Unfiled", parentId: "", path: "Unfiled", depth: 0 }, ...folderItems].filter(folder => !folderItems.some(parent => collapsedFolders.has(parent.path) && folder.path.startsWith(`${parent.path} / `))).map(folder => <div className="sidebar-folder-row" key={folder.id || "unfiled"} style={{ paddingLeft: `${folder.depth * 15}px` }}><button type="button" className={`sidebar-item folder-item ${!settingsOpen && section === folder.path ? "is-active" : ""} ${dropFolder === folder.path ? "is-drop-target" : ""}`} title={folder.path} onClick={() => { setSettingsOpen(false); setSection(folder.path); }} onKeyDown={event => { if (event.key === "ArrowLeft" || event.key === "ArrowRight") { setCollapsedFolders(current => { const next = new Set(current); if (event.key === "ArrowLeft") next.add(folder.path); else next.delete(folder.path); return next; }); } }} onDragOver={event => { if (event.dataTransfer.types.includes("application/x-snipwise-snip-id")) { event.preventDefault(); event.dataTransfer.dropEffect = event.dataTransfer.effectAllowed === "copy" ? "copy" : "move"; setDropFolder(folder.path); } }} onDragLeave={() => setDropFolder(current => current === folder.path ? null : current)} onDrop={event => { event.preventDefault(); setDropFolder(null); const id = event.dataTransfer.getData("application/x-snipwise-snip-id"); if (snips.some(s => s.id === id)) { updateSnip(id, { folder: folder.path }); showToast(`Clip moved to ${folder.path}`); } }}>{folder.id && folderItems.some(child => child.parentId === folder.id) ? <span className="folder-disclosure" aria-hidden="true" onClick={event => { event.stopPropagation(); setCollapsedFolders(current => { const next = new Set(current); if (next.has(folder.path)) next.delete(folder.path); else next.add(folder.path); return next; }); }}><ChevronDown size={13} className={collapsedFolders.has(folder.path) ? "is-collapsed" : ""} /></span> : <span className="folder-disclosure" aria-hidden="true" />}<Folder size={16} /><span className="folder-row-name">{folder.name}</span><span className="folder-row-count">{snips.filter(s => s.folder === folder.path || s.folder.startsWith(`${folder.path} / `)).length}</span></button>{folder.id && <button type="button" className="folder-add-child" title={`New folder inside ${folder.path}`} aria-label={`New folder inside ${folder.path}`} onClick={() => { setNewFolderParent(folder.path); setCreatingFolder(true); }}><Plus size={14} /></button>}</div>)}
+          {[{ id: "", name: "Unfiled", parentId: "", path: "Unfiled", depth: 0 }, ...folderItems].filter(folder => !folderItems.some(parent => collapsedFolders.has(parent.path) && folder.path.startsWith(`${parent.path} / `))).map(folder => <div className="sidebar-folder-row" key={folder.id || "unfiled"} style={{ paddingLeft: `${folder.depth * 15}px` }}><button type="button" className={`sidebar-item folder-item ${!settingsOpen && section === folder.path ? "is-active" : ""} ${dropFolder === folder.path ? "is-drop-target" : ""}`} title={folder.path} onClick={() => { setSettingsOpen(false); setSection(folder.path); }} onKeyDown={event => { if (event.key === "ArrowLeft" || event.key === "ArrowRight") { setCollapsedFolders(current => { const next = new Set(current); if (event.key === "ArrowLeft") next.add(folder.path); else next.delete(folder.path); return next; }); } }} onDragOver={event => { if (event.dataTransfer.types.includes("application/x-snipwise-snip-id")) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDropFolder(folder.path); } }} onDragLeave={() => setDropFolder(current => current === folder.path ? null : current)} onDrop={event => { event.preventDefault(); setDropFolder(null); const ids = draggedClipIDs(event); if (ids.length) void moveClipsToFolder(ids, folder.path); }}>{folder.id && folderItems.some(child => child.parentId === folder.id) ? <span className="folder-disclosure" aria-hidden="true" onClick={event => { event.stopPropagation(); setCollapsedFolders(current => { const next = new Set(current); if (next.has(folder.path)) next.delete(folder.path); else next.add(folder.path); return next; }); }}><ChevronDown size={13} className={collapsedFolders.has(folder.path) ? "is-collapsed" : ""} /></span> : <span className="folder-disclosure" aria-hidden="true" />}<Folder size={16} /><span className="folder-row-name">{folder.name}</span><span className="folder-row-count">{snips.filter(s => s.folder === folder.path || s.folder.startsWith(`${folder.path} / `)).length}</span></button>{folder.id && <button type="button" className="folder-rename" title={`Rename ${folder.path}`} aria-label={`Rename ${folder.path}`} onClick={() => { setRenameFolderTarget(folder); setRenameFolderDraft(folder.name); }}><Pencil size={13} /></button>}{folder.id && <button type="button" className="folder-add-child" title={`New folder inside ${folder.path}`} aria-label={`New folder inside ${folder.path}`} onClick={() => { setNewFolderParent(folder.path); setCreatingFolder(true); }}><Plus size={14} /></button>}</div>)}
         </nav>
         <button type="button" className="sidebar-new-folder" onClick={() => setCreatingFolder(true)}><Plus size={16} /> New folder</button>
         <div className="sidebar-bottom"><div className="sidebar-local"><HardDrive size={15} /><span>{isNative ? "On this device" : "Local preview"} · {snips.length} clips</span></div><button type="button" className={`sidebar-settings ${settingsOpen ? "is-active" : ""}`} onClick={() => setSettingsOpen(true)}><Settings size={17} /> Settings</button></div>
@@ -1270,21 +1503,50 @@ export function App() {
       </aside>
 
       <main className="main-area" ref={scrollWrapperRef}><div className="main-scroll-content" ref={scrollContentRef}>
-        <header className="topbar"><div className="breadcrumb">Workspace <span>/</span> <strong>{settingsOpen ? "Settings" : section === "all" ? "All clips" : section === "pinned" ? "Pinned" : section === "favorites" ? "Favorites" : section}</strong></div><div className="topbar-actions">{isNative ? <button type="button" className={`sync-pill ${!syncInfo.ready ? "is-off" : ""} ${syncInfo.status?.lastError ? "is-error" : ""}`} title="Open sync activity and history" aria-expanded={syncHistoryOpen} onClick={() => setSyncHistoryOpen(open => !open)}>{syncInfo.ready ? <Cloud size={14} /> : <CloudOff size={14} />}{syncLabel()}<ChevronDown size={13} /></button> : <span className="preview-indicator"><span /> UI preview · sample clips</span>}<button type="button" className="icon-button theme-button" aria-label={theme === "light" ? "Switch to dark theme" : "Switch to light theme"} onClick={() => void updateSettings({ theme: theme === "light" ? "dark" : "light" })}>{theme === "light" ? <Moon size={18} /> : <Sun size={18} />}</button><span className="topbar-avatar">A</span></div></header>
-        {settingsOpen ? <SettingsPage settings={settings} saving={settingsSaving} onChange={changes => void updateSettings(changes)} onCleanup={() => void cleanupNow()} folderIds={folderIds} snips={snips} inlineShortcuts={inlineShortcuts} onEditInline={id => void openInline(id)} onRemoveInline={id => void removeInline(id)} /> : <div className="main-content"><div className="page-heading"><div><h1>{section === "all" ? "Your clips." : section === "favorites" ? "Favorites." : section === "pinned" ? "Pinned." : (folderItems.find(item => item.path === section)?.name ?? section) + "."}</h1><p>{section === "all" ? `${snips.length.toLocaleString()} clips, newest first. Drag any card into another app.` : section === "pinned" ? "Clips you keep at the front of the dock." : section === "favorites" ? "The clips you reach for most." : `${snips.filter(s => inFolderPath(s.folder, section)).length.toLocaleString()} clips in this folder.`}</p></div><div className="page-heading-actions">{isNative && folderIds.has(section) && <button type="button" className="open-shelf-button sync-folder-button" disabled={syncBusy} onClick={() => void syncScope({ folderId: folderIds.get(section) }, `“${section}”`)}><CloudUpload size={17} /> Sync folder</button>}<button type="button" className="open-shelf-button" onClick={() => isNative ? void openShelf() : setShelfOpen(true)}><Keyboard size={17} /> Open dock <span className="kbd">{isNative ? settings.activeShortcut : "Ctrl ⇧ V"}</span></button></div></div>
+        <header className="topbar"><div className="breadcrumb">Workspace <span>/</span> <strong>{settingsOpen ? "Settings" : section === "all" ? "All clips" : section === "pinned" ? "Pinned" : section === "favorites" ? "Favorites" : section}</strong></div><div className="topbar-actions">{isNative ? <button type="button" className={`sync-pill ${!syncInfo.ready ? "is-off" : ""} ${syncInfo.status?.lastError ? "is-error" : ""}`} title="Open sync activity and history" aria-expanded={syncHistoryOpen} onClick={() => setSyncHistoryOpen(open => !open)}>{syncInfo.ready ? <Cloud size={14} /> : <CloudOff size={14} />}{syncLabel()}<ChevronDown size={13} /></button> : <span className="preview-indicator"><span /> UI preview · sample clips</span>}{isNative && <button type="button" className={`icon-button pal-toggle ${settings.mascotEnabled ? "is-active" : ""}`} title={settings.mascotEnabled ? "Hide pixel pal" : "Show pixel pal"} aria-label={settings.mascotEnabled ? "Hide pixel pal" : "Show pixel pal"} aria-pressed={settings.mascotEnabled} onClick={() => void updateSettings({ mascotEnabled: !settings.mascotEnabled })}><Smile size={18} /></button>}<button type="button" className="icon-button theme-button" aria-label={theme === "light" ? "Switch to dark theme" : "Switch to light theme"} onClick={() => void updateSettings({ theme: theme === "light" ? "dark" : "light" })}>{theme === "light" ? <Moon size={18} /> : <Sun size={18} />}</button><span className="topbar-avatar">A</span></div></header>
+        {settingsOpen ? <SettingsPage settings={settings} saving={settingsSaving} onChange={changes => void updateSettings(changes)} onCleanup={() => void cleanupNow()} folderIds={folderIds} snips={snips} inlineShortcuts={inlineShortcuts} onEditInline={id => void openInline(id)} onRemoveInline={id => void removeInline(id)} /> : <div className="main-content"><div className="page-heading"><div><h1>{section === "all" ? "Your clips." : section === "favorites" ? "Favorites." : section === "pinned" ? "Pinned." : (folderItems.find(item => item.path === section)?.name ?? section) + "."}</h1><p>{section === "all" ? `${snips.length.toLocaleString()} clips, newest first. Drag any card into another app.` : section === "pinned" ? "Clips you keep at the front of the dock." : section === "favorites" ? "The clips you reach for most." : `${snips.filter(s => inFolderPath(s.folder, section)).length.toLocaleString()} clips in this folder.`}</p></div><div className="page-heading-actions">{folderIds.has(section) && <button type="button" className="open-shelf-button" onClick={() => { const folder = folderItems.find(item => item.path === section); if (folder) { setRenameFolderTarget(folder); setRenameFolderDraft(folder.name); } }}><Pencil size={15} /> Rename folder</button>}{isNative && folderIds.has(section) && <button type="button" className="open-shelf-button sync-folder-button" disabled={syncBusy} onClick={() => void syncScope({ folderId: folderIds.get(section) }, `“${section}”`)}><CloudUpload size={17} /> Sync folder</button>}<button type="button" className="open-shelf-button" onClick={() => isNative ? void openShelf() : setShelfOpen(true)}><Keyboard size={17} /> Open dock <span className="kbd">{isNative ? settings.activeShortcut : "Ctrl ⇧ V"}</span></button></div></div>
         <div className="library-toolbar"><label className="library-search"><Search size={17} /><input ref={librarySearchRef} value={libraryQuery} onChange={event => setLibraryQuery(event.target.value)} placeholder="Search your clips…" aria-label="Search library" /><span className="kbd">Ctrl K</span></label><div className="toolbar-right"><SelectMenu label="Filter by folder" value={libraryFolder} options={[{ value: "all", label: "All folders" }, ...folders.map(folder => ({ value: folder, label: folder }))]} onChange={setLibraryFolder} icon={Folder} className="label-select" />{sources.length > 1 && <SelectMenu label="Filter by source app" value={sourceFilter} options={[{ value: "all", label: "All apps" }, ...sources.map(source => ({ value: source, label: source }))]} onChange={setSourceFilter} icon={SlidersHorizontal} className="source-select" />}<div className="view-toggle" role="group" aria-label="Layout"><button type="button" className={view === "grid" ? "is-active" : ""} aria-label="Grid view" onClick={() => setView("grid")}><LayoutGrid size={17} /></button><button type="button" className={view === "list" ? "is-active" : ""} aria-label="List view" onClick={() => setView("list")}><List size={17} /></button></div></div></div>
-        <div className="library-filters"><FilterChips value={libraryType} onChange={setLibraryType} counts={counts} /></div>
-        <div className="library-section-heading"><div><Clock3 size={16} /><span>{section === "all" ? "Recent clips" : section}</span><span className="result-count">{librarySnips.length}</span></div><SelectMenu label="Sort clips" value={sortOrder} options={[{ value: "newest", label: "Newest first" }, { value: "oldest", label: "Oldest first" }, { value: "title", label: "Title A–Z" }]} onChange={value => setSortOrder(value as typeof sortOrder)} className="sort-select" /></div>
+        <div className="library-filters"><FilterChips value={libraryType} onChange={setLibraryType} counts={libraryCounts} /></div>
+        <div className="library-section-heading">
+          <div><Clock3 size={16} /><span>{section === "all" ? "Recent clips" : section}</span><span className="result-count">{librarySnips.length}</span></div>
+          <div className="library-selection-actions">
+            {selectionMode ? <>
+              <span className="selection-count">{selectedIds.size} selected</span>
+              {selectedIds.size > 0 && <>
+                <SelectionMove items={folderItems} onMove={folder => void moveClipsToFolder([...selectedIds], folder)} />
+                <BulkActionMenu count={selectedIds.size} allFavorite={selectedSnips.length > 0 && selectedSnips.every(snip => snip.favorite)} allPinned={selectedSnips.length > 0 && selectedSnips.every(snip => snip.pinned)} busy={bulkBusy} onLabel={() => { setBulkLabelDraft(""); setBulkLabelOpen(true); }} onInline={() => void openInlineForSelection()} onFavorite={() => void setSelectedFlag("favorite", !selectedSnips.every(snip => snip.favorite))} onPin={() => void setSelectedFlag("pin", !selectedSnips.every(snip => snip.pinned))} onDelete={() => setBulkDeleteOpen(true)} />
+              </>}
+              <button type="button" className="button-text" disabled={bulkBusy} onClick={() => { setSelectionMode(false); setSelectedIds(new Set()); setSelectedId(null); }}>Done</button>
+            </> : <>
+              <button type="button" className="button-text" onClick={() => { setSelectionMode(true); setSelectedIds(new Set()); setSelectedId(null); }}>Select clips</button>
+              <SelectMenu label="Sort clips" value={sortOrder} options={[{ value: "newest", label: "Newest first" }, { value: "oldest", label: "Oldest first" }, { value: "title", label: "Title A–Z" }]} onChange={value => setSortOrder(value as typeof sortOrder)} className="sort-select" />
+            </>}
+          </div>
+        </div>
         {librarySnips.length ? <div className={`card-grid ${view === "list" ? "card-list" : ""}`}>{librarySnips.map(snip => <SnipCard key={snip.id} {...cardProps(snip)} />)}</div> : <EmptyState title="Nothing here yet" detail="Try another search or filter, or save a clip to this folder." action={<button type="button" className="button-secondary" onClick={() => { setLibraryQuery(""); setLibraryType("all"); setSourceFilter("all"); setLibraryFolder("all"); setSection("all"); }}>Clear filters</button>} />}
         </div>}
       </div></main>
 
-      {selected && !settingsOpen && <DetailPanel snip={selected} onSync={isNative ? () => void syncScope({ snipId: selected.id }, `“${selected.title}”`) : undefined} onClose={() => setSelectedId(null)} onCopy={() => void copySnip(selected)} onConvert={() => setConversionOpen(true)} onPin={() => updateSnip(selected.id, { pinned: !selected.pinned })} onFavorite={() => updateSnip(selected.id, { favorite: !selected.favorite })} onDelete={() => setDeleteTargetId(selected.id)} folders={folders} folderItems={folderItems} onInline={() => void openInline(selected.id)} onMove={folder => updateSnip(selected.id, { folder })} onCreateFolder={() => { setFolderForSnipId(selected.id); setCreatingFolder(true); }} onAddLabel={label => { if (selected.labels?.some(existing => existing.toLowerCase() === label.toLowerCase())) { showToast("That label is already on this clip"); return; } updateSnip(selected.id, { labels: [...(selected.labels ?? []), label] }); }} onRemoveLabel={label => updateSnip(selected.id, { labels: selected.labels?.filter(existing => existing !== label) })} />}
+      {selected && !selectionMode && !settingsOpen && <DetailPanel snip={selected} onSync={isNative ? () => void syncScope({ snipId: selected.id }, `“${selected.title}”`) : undefined} onClose={() => setSelectedId(null)} onCopy={() => void copySnip(selected)} onConvert={() => setConversionOpen(true)} onPin={() => updateSnip(selected.id, { pinned: !selected.pinned })} onFavorite={() => updateSnip(selected.id, { favorite: !selected.favorite })} onDelete={() => setDeleteTargetId(selected.id)} folders={folders} folderItems={folderItems} onInline={() => void openInline(selected.id)} onMove={folder => updateSnip(selected.id, { folder })} onCreateFolder={() => { setFolderForSnipId(selected.id); setCreatingFolder(true); }} onAddLabel={label => { if (selected.labels?.some(existing => existing.toLowerCase() === label.toLowerCase())) { showToast("That label is already on this clip"); return; } updateSnip(selected.id, { labels: [...(selected.labels ?? []), label] }); }} onRemoveLabel={label => updateSnip(selected.id, { labels: selected.labels?.filter(existing => existing !== label) })} />}
 
-      {shelfOpen && <div className="shelf-scrim" onMouseDown={closeShelf}><section className="quick-shelf dock-top" role="dialog" aria-modal="true" aria-label="Quick dock" onMouseDown={event => event.stopPropagation()}><div className="shelf-top" onPointerDown={startDockMove} onPointerMove={moveDock} onPointerUp={stopDockMove} onPointerCancel={stopDockMove}><div className="shelf-brand min-w-0"><Brand compact /></div><div className="shelf-top-actions"><button type="button" className={`shelf-icon ${dockEdge === "top" ? "is-active" : ""}`} title="Stick dock to top" aria-label="Stick dock to top" aria-pressed={dockEdge === "top"} onClick={() => { setDockEdge("top"); if (isNative) void dockAction("top"); }}><PanelTop size={16} strokeWidth={1.75} /></button><button type="button" className={`shelf-icon ${dockEdge === "bottom" ? "is-active" : ""}`} title="Stick dock to bottom" aria-label="Stick dock to bottom" aria-pressed={dockEdge === "bottom"} onClick={() => { setDockEdge("bottom"); if (isNative) void dockAction("bottom"); }}><PanelBottom size={16} strokeWidth={1.75} /></button><button type="button" className="shelf-icon" title="Toggle theme" aria-label="Toggle theme" onClick={() => void updateSettings({ theme: theme === "light" ? "dark" : "light" })}>{theme === "light" ? <Moon size={16} /> : <Sun size={16} />}</button><button type="button" className="shelf-icon" title="Close dock" aria-label="Close dock" onClick={closeShelf}><X size={17} /></button></div></div><div className="shelf-search-row"><label className="shelf-search"><Search size={19} /><input ref={shelfSearchRef} value={shelfQuery} onChange={event => setShelfQuery(event.target.value)} placeholder="Search clips" aria-label="Search quick shelf" /><span className="kbd">ESC</span></label><SelectMenu label="Filter dock by folder" value={shelfFolder} options={[{ value: "all", label: "All folders" }, ...folders.map(folder => ({ value: folder, label: folder }))]} onChange={setShelfFolder} icon={Folder} className="shelf-folder-select" /><SelectMenu label="Filter dock clips" value={shelfPriority} options={[{ value: "all", label: "All clips" }, { value: "pinned", label: `Pinned (${snips.filter(s => s.pinned).length})` }, { value: "starred", label: `Favorites (${snips.filter(s => s.favorite).length})` }]} onChange={value => setShelfPriority(value as PriorityFilter)} icon={SlidersHorizontal} className="shelf-priority-select" /></div><div className="shelf-filter-row"><FilterChips value={shelfType} onChange={setShelfType} counts={counts} /></div>{shelfSnips.length ? <div className="shelf-cards">{shelfSnips.map(snip => <div className="shrink-0" key={snip.id} id={`shelf-${snip.id}`}><SnipCard {...cardProps(snip)} selected={snip.id === activeShelfSnip?.id} compact /></div>)}</div> : <div className="shelf-empty"><EmptyState title="No matching clips" detail="Try a different word or category." /></div>}
+      {shelfOpen && <div className="shelf-scrim" onMouseDown={closeShelf}><section className="quick-shelf dock-top" role="dialog" aria-modal="true" aria-label="Quick dock" onMouseDown={event => event.stopPropagation()}><div className="shelf-top" onPointerDown={startDockMove} onPointerMove={moveDock} onPointerUp={stopDockMove} onPointerCancel={stopDockMove}><div className="shelf-brand min-w-0"><Brand compact /></div><div className="shelf-top-actions"><button type="button" className={`shelf-icon ${dockEdge === "top" ? "is-active" : ""}`} title="Stick dock to top" aria-label="Stick dock to top" aria-pressed={dockEdge === "top"} onClick={() => { setDockEdge("top"); if (isNative) void dockAction("top"); }}><PanelTop size={16} strokeWidth={1.75} /></button><button type="button" className={`shelf-icon ${dockEdge === "bottom" ? "is-active" : ""}`} title="Stick dock to bottom" aria-label="Stick dock to bottom" aria-pressed={dockEdge === "bottom"} onClick={() => { setDockEdge("bottom"); if (isNative) void dockAction("bottom"); }}><PanelBottom size={16} strokeWidth={1.75} /></button><button type="button" className="shelf-icon" title="Toggle theme" aria-label="Toggle theme" onClick={() => void updateSettings({ theme: theme === "light" ? "dark" : "light" })}>{theme === "light" ? <Moon size={16} /> : <Sun size={16} />}</button><button type="button" className="shelf-icon" title="Close dock" aria-label="Close dock" onClick={closeShelf}><X size={17} /></button></div></div><div className="shelf-search-row"><label className="shelf-search"><Search size={19} /><input ref={shelfSearchRef} value={shelfQuery} onChange={event => setShelfQuery(event.target.value)} placeholder="Search clips" aria-label="Search quick shelf" /><span className="kbd">ESC</span></label><SelectMenu label="Filter dock by folder" value={shelfFolder} options={[{ value: "all", label: "All folders" }, ...folders.map(folder => ({ value: folder, label: folder }))]} onChange={setShelfFolder} icon={Folder} className="shelf-folder-select" /><SelectMenu label="Filter dock clips" value={shelfPriority} options={[{ value: "all", label: "All clips" }, { value: "pinned", label: `Pinned (${snips.filter(s => s.pinned && (shelfFolder === "all" || inFolderPath(s.folder, shelfFolder))).length})` }, { value: "starred", label: `Favorites (${snips.filter(s => s.favorite && (shelfFolder === "all" || inFolderPath(s.folder, shelfFolder))).length})` }]} onChange={value => setShelfPriority(value as PriorityFilter)} icon={SlidersHorizontal} className="shelf-priority-select" /></div><div className="shelf-filter-row"><FilterChips value={shelfType} onChange={setShelfType} counts={shelfCounts} /></div>{shelfSnips.length ? <div className="shelf-cards">{shelfSnips.map(snip => <div className="shrink-0" key={snip.id} id={`shelf-${snip.id}`}><SnipCard {...cardProps(snip)} selected={snip.id === activeShelfSnip?.id} compact /></div>)}</div> : <div className="shelf-empty"><EmptyState title="No matching clips" detail="Try a different word or category." /></div>}
       <div className="shelf-bottom"><div className="shelf-selection">{activeShelfSnip ? <><span className={`selection-icon type-${activeShelfSnip.type}`}><TypeIcon type={activeShelfSnip.type} size={17} /></span><span><strong>{activeShelfSnip.title}</strong><small>{activeShelfSnip.source} · {activeShelfSnip.age}</small></span></> : <span><strong>Select a clip</strong><small>Preview and copy in one step</small></span>}</div><div className="shelf-bottom-actions">{activeShelfSnip && <button type="button" className="button-secondary shelf-convert" onClick={() => { if (isNative && nativeSurface === "shelf") void openConversion(activeShelfSnip.id); else setConversionOpen(true); }}><ArrowLeftRight size={15} /> Convert</button>}<button type="button" className="button-primary" disabled={!activeShelfSnip} onClick={() => activeShelfSnip && void copySnip(activeShelfSnip)}><Copy size={15} /> Copy clip</button><button type="button" ref={dockMoreRef} className="shelf-icon shelf-more" disabled={!activeShelfSnip} title="Clip actions" aria-label="Clip actions" aria-expanded={dockMenuOpen} onClick={() => setDockMenuOpen(open => !open)}><MoreHorizontal size={17} /></button><button type="button" className="button-text" onClick={() => { if (isNative) { void openDashboard(); } else if (surfaceMode === "shelf") { const libraryUrl = new URL(window.location.href); libraryUrl.searchParams.set("surface", "dashboard"); window.location.assign(libraryUrl.href); } else { setShelfOpen(false); librarySearchRef.current?.focus(); } }}>Dashboard <ArrowUpRight size={15} /></button></div>{dockMenuOpen && activeShelfSnip && <div ref={dockMenuRef} className="dock-action-menu" role="menu" aria-label="Clip actions"><button type="button" role="menuitem" onClick={() => { setRenameTargetId(activeShelfSnip.id); setRenameDraft(activeShelfSnip.title); setDockMenuOpen(false); }}><Pencil size={14} />Rename clip</button><button type="button" role="menuitem" onClick={() => { updateSnip(activeShelfSnip.id, { favorite: !activeShelfSnip.favorite }); setDockMenuOpen(false); }}><Heart size={14} fill={activeShelfSnip.favorite ? "currentColor" : "none"} />{activeShelfSnip.favorite ? "Remove favorite" : "Add to favorites"}</button><button type="button" role="menuitem" onClick={() => { setLabelTargetId(activeShelfSnip.id); setLabelDraft(""); setDockMenuOpen(false); }}><Tag size={14} />Add label</button><button type="button" role="menuitem" onClick={() => { setFolderForSnipId(activeShelfSnip.id); setCreatingFolder(true); setDockMenuOpen(false); }}><Plus size={14} />New folder for clip</button>{<button type="button" role="menuitem" onClick={() => { void openInline(activeShelfSnip.id); setDockMenuOpen(false); }}><Keyboard size={14} />Inline shortcut</button>}<div className="dock-menu-caption">Move to folder</div><FolderChoices className="dock-folder-list" folders={folders} items={folderItems} current={activeShelfSnip.folder} onChoose={folder => { updateSnip(activeShelfSnip.id, { folder }); setDockMenuOpen(false); showToast(`Moved to ${folder}`); }} /><button type="button" role="menuitem" className="dock-menu-danger" onClick={() => { setDeleteTargetId(activeShelfSnip.id); setDockMenuOpen(false); }}><Trash2 size={15} />Delete clip</button></div>}</div></section></div>}
       {creatingFolder && <div className="folder-dialog-scrim" onMouseDown={() => closeFolderDialog()}><section className="folder-dialog" role="dialog" aria-modal="true" aria-labelledby="folder-dialog-title" onMouseDown={event => event.stopPropagation()}><div className="folder-dialog-top"><span className="folder-dialog-icon"><Folder size={19} /></span><button type="button" className="icon-button" aria-label="Close new folder" onClick={() => closeFolderDialog()}><X size={18} /></button></div><h2 id="folder-dialog-title">New folder</h2><p>Give your clips a place to live.</p><form onSubmit={event => { event.preventDefault(); addFolder(); }}><label htmlFor="folder-name">Folder name</label><input id="folder-name" autoFocus maxLength={48} value={newFolder} placeholder="e.g. Design inspiration" onChange={event => setNewFolder(event.target.value)} /><label htmlFor="folder-parent">Inside</label><select id="folder-parent" value={newFolderParent} onChange={event => setNewFolderParent(event.target.value)}><option value="">Top level</option>{folderItems.map(folder => <option key={folder.id} value={folder.path}>{"　".repeat(folder.depth)}{folder.name}</option>)}</select><div className="folder-dialog-actions"><button type="button" className="button-secondary" onClick={() => closeFolderDialog()}>Cancel</button><button type="submit" className="button-primary" disabled={!newFolder.trim()}><Plus size={15} /> Create folder</button></div></form></section></div>}
+      {renameFolderTarget && <div className="folder-dialog-scrim" onMouseDown={() => setRenameFolderTarget(null)}><section className="folder-dialog" role="dialog" aria-modal="true" aria-labelledby="rename-folder-title" onMouseDown={event => event.stopPropagation()}><div className="folder-dialog-top"><span className="folder-dialog-icon"><Folder size={19} /></span><button type="button" className="icon-button" aria-label="Close rename folder" onClick={() => setRenameFolderTarget(null)}><X size={18} /></button></div><h2 id="rename-folder-title">Rename folder</h2><p>{renameFolderTarget.path}</p><form onSubmit={event => { event.preventDefault(); void saveFolderRename(); }}><label htmlFor="rename-folder-name">Folder name</label><input id="rename-folder-name" autoFocus maxLength={48} value={renameFolderDraft} onChange={event => setRenameFolderDraft(event.target.value)} /><div className="folder-dialog-actions"><button type="button" className="button-secondary" onClick={() => setRenameFolderTarget(null)}>Cancel</button><button type="submit" className="button-primary" disabled={!renameFolderDraft.trim()}><Check size={15} /> Save name</button></div></form></section></div>}
       {inlineTarget && <div className="folder-dialog-scrim" onMouseDown={() => setInlineTargetId(null)}><section className="folder-dialog inline-dialog" role="dialog" aria-modal="true" aria-labelledby="inline-dialog-title" onMouseDown={event => event.stopPropagation()}><div className="folder-dialog-top"><span className="folder-dialog-icon"><Keyboard size={19} /></span><button type="button" className="icon-button" aria-label="Close inline shortcut" onClick={() => setInlineTargetId(null)}><X size={18} /></button></div><h2 id="inline-dialog-title">Inline shortcut</h2><p>Type this shortcut in an app, then press Space to insert the clips below.</p><form onSubmit={event => { event.preventDefault(); void saveInline(); }}><label htmlFor="inline-alias">Shortcut name</label><div className="inline-alias-input"><span>;</span><input id="inline-alias" autoFocus maxLength={32} value={inlineDraft} placeholder="e.g. intro" onChange={event => setInlineDraft(event.target.value.replace(/^;/, ""))} /></div><div className="inline-clip-order"><span className="detail-field-label">Clips to insert · in this order</span>{inlineIDsDraft.map((id, index) => { const clip = snips.find(item => item.id === id); return <div className="inline-clip-row" key={id}><span className="inline-clip-number">{index + 1}</span>{clip && <InlineClipThumb snip={clip} />}<span className="inline-clip-name">{clip?.title ?? "Saved clip"}<small>{clip?.type ?? "Clip"}{id === inlineTarget.id ? " · original" : ""}</small></span><button type="button" aria-label={`Move clip ${index + 1} up`} disabled={index === 0} onClick={() => setInlineIDsDraft(current => { const next = [...current]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; return next; })}><ChevronUp size={15} /></button><button type="button" aria-label={`Move clip ${index + 1} down`} disabled={index === inlineIDsDraft.length - 1} onClick={() => setInlineIDsDraft(current => { const next = [...current]; [next[index], next[index + 1]] = [next[index + 1], next[index]]; return next; })}><ChevronDown size={15} /></button><button type="button" aria-label={`Remove clip ${index + 1} from shortcut`} disabled={id === inlineTarget.id} onClick={() => setInlineIDsDraft(current => current.filter(value => value !== id))}><X size={15} /></button></div>; })}{inlineIDsDraft.length < 5 && <InlineClipPicker snips={snips} excluded={inlineIDsDraft} label="Add another clip" onChoose={id => setInlineIDsDraft(current => [...current, id])} />}</div><div className="folder-dialog-actions">{inlineDraft && <button type="button" className="button-text" disabled={inlineSaving} onClick={() => { setInlineDraft(""); void removeInline(inlineTarget.id); setInlineTargetId(null); }}>Remove</button>}<button type="button" className="button-secondary" onClick={() => setInlineTargetId(null)}>Cancel</button><button type="submit" className="button-primary" disabled={inlineSaving || !/^[a-zA-Z0-9_-]{1,32}$/.test(inlineDraft)}><Check size={15} /> Save shortcut</button></div></form>{inlineIDsDraft.some(id => snips.find(item => item.id === id)?.type === "image") && <p className="inline-hint">Images paste through the clipboard. The target app must accept image paste.</p>}{!settings.inlineEnabled && <p className="inline-hint">Turn on inline shortcuts under Settings → Inline shortcuts to use it.</p>}</section></div>}
+      {bulkLabelOpen && <div className="folder-dialog-scrim" onMouseDown={() => !bulkBusy && setBulkLabelOpen(false)}>
+        <section className="folder-dialog label-dialog" role="dialog" aria-modal="true" aria-labelledby="bulk-label-title" onMouseDown={event => event.stopPropagation()}>
+          <div className="folder-dialog-top"><span className="folder-dialog-icon"><Tag size={19} /></span><button type="button" className="icon-button" aria-label="Close label dialog" disabled={bulkBusy} onClick={() => setBulkLabelOpen(false)}><X size={18} /></button></div>
+          <h2 id="bulk-label-title">Label selected clips</h2><p>Add one label to {selectedIds.size} selected clips.</p>
+          <form onSubmit={event => { event.preventDefault(); void labelSelectedClips(); }}><label htmlFor="bulk-label">Label</label><input id="bulk-label" autoFocus maxLength={24} value={bulkLabelDraft} placeholder="e.g. To reuse" onChange={event => setBulkLabelDraft(event.target.value)} /><div className="folder-dialog-actions"><button type="button" className="button-secondary" disabled={bulkBusy} onClick={() => setBulkLabelOpen(false)}>Cancel</button><button type="submit" className="button-primary" disabled={bulkBusy || !bulkLabelDraft.trim()}><Tag size={15} /> Add label</button></div></form>
+        </section>
+      </div>}
+      {bulkDeleteOpen && <div className="folder-dialog-scrim" onMouseDown={() => !bulkBusy && setBulkDeleteOpen(false)}>
+        <section className="folder-dialog delete-dialog" role="dialog" aria-modal="true" aria-labelledby="bulk-delete-title" onMouseDown={event => event.stopPropagation()}>
+          <div className="folder-dialog-top"><span className="folder-dialog-icon"><Trash2 size={19} /></span><button type="button" className="icon-button" aria-label="Close delete confirmation" disabled={bulkBusy} onClick={() => setBulkDeleteOpen(false)}><X size={18} /></button></div>
+          <h2 id="bulk-delete-title">Delete {selectedIds.size} clips?</h2><p>These clips will be removed from your Dashboard and dock.</p><div className="folder-dialog-actions"><button type="button" className="button-secondary" disabled={bulkBusy} onClick={() => setBulkDeleteOpen(false)}>Cancel</button><button type="button" className="button-primary delete-confirm" disabled={bulkBusy} onClick={() => void deleteSelectedClips()}><Trash2 size={15} /> Delete clips</button></div>
+        </section>
+      </div>}
       {labelTarget && <div className="folder-dialog-scrim" onMouseDown={() => setLabelTargetId(null)}><section className="folder-dialog label-dialog" role="dialog" aria-modal="true" aria-labelledby="label-dialog-title" onMouseDown={event => event.stopPropagation()}><div className="folder-dialog-top"><span className="folder-dialog-icon"><Tag size={19} /></span><button type="button" className="icon-button" aria-label="Close label dialog" onClick={() => setLabelTargetId(null)}><X size={18} /></button></div><h2 id="label-dialog-title">Add a label</h2><p>{labelTarget.title}</p><form onSubmit={event => { event.preventDefault(); const label = labelDraft.trim(); if (!label) return; if (labelTarget.labels?.some(existing => existing.toLowerCase() === label.toLowerCase())) { showToast("That label is already on this clip"); return; } updateSnip(labelTarget.id, { labels: [...(labelTarget.labels ?? []), label] }); setLabelDraft(""); setLabelTargetId(null); showToast("Label added"); }}><label htmlFor="new-clip-label">Label</label><input id="new-clip-label" autoFocus maxLength={24} value={labelDraft} placeholder="e.g. To reuse" onChange={event => setLabelDraft(event.target.value)} /><div className="folder-dialog-actions"><button type="button" className="button-secondary" onClick={() => setLabelTargetId(null)}>Cancel</button><button type="submit" className="button-primary" disabled={!labelDraft.trim()}><Tag size={15} /> Add label</button></div></form></section></div>}
       {renameTarget && <div className="folder-dialog-scrim" onMouseDown={() => setRenameTargetId(null)}><section className="folder-dialog rename-dialog" role="dialog" aria-modal="true" aria-labelledby="rename-dialog-title" onMouseDown={event => event.stopPropagation()}><div className="folder-dialog-top"><span className="folder-dialog-icon"><Pencil size={19} /></span><button type="button" className="icon-button" aria-label="Close rename dialog" onClick={() => setRenameTargetId(null)}><X size={18} /></button></div><h2 id="rename-dialog-title">Rename clip</h2><p>Give this clip a name you can find later.</p><form onSubmit={event => { event.preventDefault(); void saveRename(); }}><label htmlFor="rename-clip-title">Clip name</label><input id="rename-clip-title" autoFocus maxLength={120} value={renameDraft} onChange={event => setRenameDraft(event.target.value)} /><div className="folder-dialog-actions"><button type="button" className="button-secondary" onClick={() => setRenameTargetId(null)}>Cancel</button><button type="submit" className="button-primary" disabled={!renameDraft.trim()}><Check size={15} /> Save name</button></div></form></section></div>}
       {moveTarget && <div className="folder-dialog-scrim" onMouseDown={() => setMoveTargetId(null)}><section className="folder-dialog move-dialog" role="dialog" aria-modal="true" aria-labelledby="move-dialog-title" onMouseDown={event => event.stopPropagation()}><div className="folder-dialog-top"><span className="folder-dialog-icon"><FolderInput size={19} /></span><button type="button" className="icon-button" aria-label="Close move dialog" onClick={() => setMoveTargetId(null)}><X size={18} /></button></div><h2 id="move-dialog-title">Move to folder</h2><p>{moveTarget.title}</p><FolderChoices className="move-folder-list" folders={folders} items={folderItems} current={moveTarget.folder} onChoose={folder => { updateSnip(moveTarget.id, { folder }); setMoveTargetId(null); showToast(`Moved to ${folder}`); }} /><button type="button" className="detail-create-folder" onClick={() => { setFolderForSnipId(moveTarget.id); setMoveTargetId(null); setCreatingFolder(true); }}><Plus size={14} /> New folder</button></section></div>}

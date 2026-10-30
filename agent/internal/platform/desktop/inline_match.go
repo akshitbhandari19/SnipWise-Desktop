@@ -78,3 +78,45 @@ func inlineCanInheritEditorRole(kind int32) bool {
 		return false
 	}
 }
+
+// MSAA exposes an explicit focused text role on some Chromium/Electron editors
+// whose UIA node is a generic pane. A protected, read-only, hidden, or disabled
+// control must never qualify even if it reports a text role.
+func inlineLegacyTextEligible(role, state uint32) bool {
+	const (
+		roleText         = 0x2a
+		stateUnavailable = 0x1
+		stateFocused     = 0x4
+		stateReadOnly    = 0x40
+		stateInvisible   = 0x8000
+		stateFocusable   = 0x100000
+		stateProtected   = 0x20000000
+	)
+	return role == roleText && state&(stateFocused|stateFocusable) == stateFocused|stateFocusable &&
+		state&(stateUnavailable|stateReadOnly|stateInvisible|stateProtected) == 0
+}
+
+// A focused MSAA client is evidence about the HWND, not proof that its pane
+// is editable. It can only supplement a separate, verified UIA editor ancestor.
+func inlineMSAAClientEditorFocusConfirmed(role, state uint32, childFocusable, childFocusabilityKnown, editorFocusable, editorFocusabilityKnown bool) bool {
+	const (
+		roleClient       = 0x0a
+		stateUnavailable = 0x1
+		stateFocused     = 0x4
+		stateReadOnly    = 0x40
+		stateInvisible   = 0x8000
+		stateFocusable   = 0x100000
+		stateProtected   = 0x20000000
+	)
+	return role == roleClient && state&(stateFocused|stateFocusable) == stateFocused|stateFocusable &&
+		state&(stateUnavailable|stateReadOnly|stateInvisible|stateProtected) == 0 &&
+		childFocusabilityKnown && childFocusable && editorFocusabilityKnown && editorFocusable
+}
+
+// A verified editor container may hold the focused control without being
+// focusable itself. The child must still explicitly confirm keyboard focus,
+// and either the editor or that same child must be keyboard-focusable.
+func inlineEditorFocusConfirmed(childFocused, childFocusKnown, parentFocusable, parentFocusabilityKnown, childFocusable, childFocusabilityKnown bool) bool {
+	return childFocusKnown && childFocused &&
+		(parentFocusabilityKnown && parentFocusable || childFocusabilityKnown && childFocusable)
+}

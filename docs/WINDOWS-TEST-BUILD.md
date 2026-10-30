@@ -1,5 +1,9 @@
 # SnipWise Windows account, sync, and pixel pal test build
 
+This owner test ZIP uses a local API and launcher. Repository maintainers can
+follow `docs/GITHUB-TESTER-INSTALLER.md` to make a normal Windows installer for
+testers without command-line steps.
+
 This is a portable, unsigned test build. Extract the ZIP, keep both executables
 beside `www/`, and double-click **Start-SnipWise-Test.cmd** in your normal
 Windows login session. It starts the local account API and then the desktop app.
@@ -59,8 +63,10 @@ the entry.
    Drive still require hands-on Windows validation.
 4. The **pixel pal** appears at a screen corner and hops when a guarded copy is
    captured. Drag it to any of the four corners. It hangs upside down at the
-   top and sits at the bottom. Double-click it to open the dock. Switch it off
-   in Settings if you prefer a quiet desktop. The native toast contains no
+   top and sits at the bottom. Double-click it to open the dock. Use the
+   pal's right-click menu for **Settings** or **Hide Pal**. Use the Dashboard
+   smile button or the tray's **Show / hide pixel pal** item to restore it.
+   The choice survives a restart. The native toast contains no
    clipboard text.
 5. Copy plain text, code, a URL, a hex color, or an image/screenshot in another app. The clip should
    appear in the dock within about two seconds, and survive a restart.
@@ -68,8 +74,9 @@ the entry.
    first, then `Ctrl+Shift+V` if Windows reserves `Win+V`. The tray icon can
    always reopen the dock or Dashboard.
 7. Drag the dock by its brand bar, or use the top/bottom controls to snap it to the
-   screen edge. Use the dock filter to show all, pinned, or starred clips; pinned
-   clips appear first, then starred clips. Pin and Favorite are visible on each card;
+   screen edge. Use the dock filter to show all, pinned, or favorite clips; pinned
+   clips appear first in the dock and Dashboard, while favorites stay in ordinary
+   order and appear in the Favorites filter. Pin and Favorite are visible on each card;
    the three-dot menu holds Copy, Add label, Move, New folder, and Delete. Drag text,
    links, code, or colors into accepting inputs. Image drag offers the saved
    PNG file and an HTML image. Drop it on an image upload target or an editor
@@ -78,13 +85,23 @@ the entry.
    **+** beside it, or choose **Inside → Snipwise** in the New folder dialog, to
    create **Design** and **Media and Socials**. The sidebar and Move to folder
    menus indent children. Opening or syncing Snipwise includes its children.
+   Use the pencil beside a folder or **Rename folder** on its page to edit its
+   name; the nested clips stay in the same folder. Type filter counts update
+   for the current folder and search within the newest 200 loaded clips.
+   In the Dashboard, click **Select clips**, choose cards, then use **Move to
+   folder** or **Actions** to add a label, create one ordered inline shortcut
+   from up to five clips, add/remove favorites, pin/unpin, or delete with
+   confirmation. The shortcut dialog lets you reorder those clips before
+   saving. Shift-click extends the selection through the visible list. Card
+   drag is disabled while selecting. The dock has no multi-select mode.
 9. On any clip, open **More → Inline shortcut** and save a short
    name such as `intro`. In **Settings → Inline shortcuts**, turn on **Use inline
    shortcuts**. That tab lists every saved shortcut and lets you edit its name,
    add up to five clips, change their order, or remove it. Physically type
    `;intro` followed by Space in a normal Notepad text field; the saved clip
-   should replace it. Then try a LinkedIn post, WhatsApp Desktop message, and
-   Discord Desktop message. Keep **Settings → Inline shortcuts** open to read
+   should replace it. Then try a LinkedIn post, WhatsApp Desktop message,
+   Discord Desktop message, Obsidian note, and Antigravity IDE editor. Keep
+   **Settings → Inline shortcuts** open to read
    the latest shortcut check reason and aggregate match/sent counts after each
    attempt. A "sent" result means Windows accepted the input, so also verify
    that the target field actually changed and one Undo works. If there is no

@@ -8,6 +8,7 @@ package desktop
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -362,8 +363,8 @@ func (h *inlineHook) worker(ready chan<- error) {
 			h.status.Store("input_changed")
 			continue
 		}
-		if !safeInlineTarget(candidate, h.excluded.Load().(map[string]bool)) {
-			h.status.Store("field_not_verified")
+		if reason := inlineTargetRejection(candidate, h.excluded.Load().(map[string]bool)); reason != "" {
+			h.status.Store(reason)
 			continue
 		}
 		clip, found, err := h.lookup(candidate.alias)
@@ -488,23 +489,29 @@ func sameInlineFocus(candidate inlineCandidate) bool {
 	return ok != 0 && info.Focus == candidate.focus
 }
 
-func safeInlineTarget(candidate inlineCandidate, excluded map[string]bool) bool {
-	if !sameInlineFocus(candidate) || !defaultInputDesktop() {
-		return false
+func inlineTargetRejection(candidate inlineCandidate, excluded map[string]bool) string {
+	if !sameInlineFocus(candidate) {
+		return "focus_changed"
+	}
+	if !defaultInputDesktop() {
+		return "secure_desktop"
 	}
 	name := inlineProcessName(candidate.window)
-	if name == "" || excluded[name] || strings.Contains(name, "1password") || strings.Contains(name, "bitwarden") || strings.Contains(name, "keepass") || strings.Contains(name, "lastpass") || strings.Contains(name, "dashlane") || strings.Contains(name, "nordpass") || strings.Contains(name, "protonpass") || strings.Contains(name, "keeper") {
-		return false
+	if name == "" {
+		return "app_unavailable"
+	}
+	if excluded[name] || strings.Contains(name, "1password") || strings.Contains(name, "bitwarden") || strings.Contains(name, "keepass") || strings.Contains(name, "lastpass") || strings.Contains(name, "dashlane") || strings.Contains(name, "nordpass") || strings.Contains(name, "protonpass") || strings.Contains(name, "keeper") {
+		return "app_excluded"
 	}
 	var class [64]uint16
 	getClassNameW.Call(candidate.focus, uintptr(unsafe.Pointer(&class[0])), uintptr(len(class)))
 	if strings.EqualFold(syscall.UTF16ToString(class[:]), "Edit") {
 		style, _, _ := getWindowLongPtr.Call(candidate.focus, gwlStyle)
 		if style&0x20 != 0 {
-			return false
+			return "password_field"
 		} // ES_PASSWORD
 	}
-	return focusedUIAEditIsSafe()
+	return focusedUIAEditRejection(candidate.focus, candidate.window)
 }
 
 func defaultInputDesktop() bool {
@@ -540,8 +547,11 @@ func inlineProcessName(window uintptr) string {
 }
 
 var (
-	clsidCUIAutomation = syscall.GUID{Data1: 0xff48dba4, Data2: 0x60ef, Data3: 0x4201, Data4: [8]byte{0xaa, 0x87, 0x54, 0x10, 0x3e, 0xef, 0x59, 0x4e}}
-	iidIUIAutomation   = syscall.GUID{Data1: 0x30cbe57d, Data2: 0xd9d0, Data3: 0x452a, Data4: [8]byte{0xab, 0x13, 0x7a, 0xc5, 0xac, 0x48, 0x25, 0xee}}
+	clsidCUIAutomation  = syscall.GUID{Data1: 0xff48dba4, Data2: 0x60ef, Data3: 0x4201, Data4: [8]byte{0xaa, 0x87, 0x54, 0x10, 0x3e, 0xef, 0x59, 0x4e}}
+	iidIUIAutomation    = syscall.GUID{Data1: 0x30cbe57d, Data2: 0xd9d0, Data3: 0x452a, Data4: [8]byte{0xab, 0x13, 0x7a, 0xc5, 0xac, 0x48, 0x25, 0xee}}
+	iidLegacyAccessible = syscall.GUID{Data1: 0x828055ad, Data2: 0x355b, Data3: 0x4435, Data4: [8]byte{0x86, 0xd5, 0x3b, 0x51, 0xc1, 0x4a, 0x9b, 0x1b}}
+	iidUIAValuePattern  = syscall.GUID{Data1: 0xa94cd8b1, Data2: 0x0844, Data3: 0x4cd6, Data4: [8]byte{0x9d, 0x2d, 0x64, 0x05, 0x37, 0xab, 0x39, 0xe9}}
+	iidUIATextPattern   = syscall.GUID{Data1: 0x32eba289, Data2: 0x3583, Data3: 0x42c9, Data4: [8]byte{0x9c, 0x59, 0x3b, 0x6d, 0x9a, 0x1e, 0x9b, 0x6a}}
 )
 
 func comMethod(object uintptr, index uintptr) uintptr {
@@ -579,40 +589,235 @@ func inlineElementBool(element uintptr, index uintptr) (bool, bool) {
 	return value != 0, int32(hr) >= 0
 }
 
-func focusedUIAEditIsSafe() bool {
+func inlineLegacyRoleState(element uintptr) (uint32, uint32, bool) {
+	var pattern uintptr
+	hr := inlineCOMCall(comMethod(element, 14), element, 10018, uintptr(unsafe.Pointer(&iidLegacyAccessible)), uintptr(unsafe.Pointer(&pattern))) // GetCurrentPatternAs
+	if int32(hr) < 0 || pattern == 0 {
+		return 0, 0, false
+	}
+	defer inlineCOMRelease(pattern)
+	var role, state uint32
+	if hr = inlineCOMCall(comMethod(pattern, 10), pattern, uintptr(unsafe.Pointer(&role))); int32(hr) < 0 { // CurrentRole
+		return 0, 0, false
+	}
+	if hr = inlineCOMCall(comMethod(pattern, 11), pattern, uintptr(unsafe.Pointer(&state))); int32(hr) < 0 { // CurrentState
+		return 0, 0, false
+	}
+	return role, state, true
+}
+
+func inlineLegacyTextIsSafe(element uintptr) bool {
+	role, state, ok := inlineLegacyRoleState(element)
+	return ok && inlineLegacyTextEligible(role, state)
+}
+
+func inlineWritableTextPatternIsSafe(element uintptr) bool {
+	var valuePattern uintptr
+	hr := inlineCOMCall(comMethod(element, 14), element, 10002, uintptr(unsafe.Pointer(&iidUIAValuePattern)), uintptr(unsafe.Pointer(&valuePattern))) // ValuePattern
+	if int32(hr) < 0 || valuePattern == 0 {
+		return false
+	}
+	defer inlineCOMRelease(valuePattern)
+	readOnly, ok := inlineElementBool(valuePattern, 5) // CurrentIsReadOnly
+	if !ok || readOnly {
+		return false
+	}
+	var textPattern uintptr
+	hr = inlineCOMCall(comMethod(element, 14), element, 10014, uintptr(unsafe.Pointer(&iidUIATextPattern)), uintptr(unsafe.Pointer(&textPattern))) // TextPattern
+	if int32(hr) < 0 || textPattern == 0 {
+		return false
+	}
+	inlineCOMRelease(textPattern)
+	return true
+}
+
+// Diagnostic flags describe only Windows control capabilities. They contain no
+// app name, window title, typed shortcut, or clip content.
+func inlineFocusDiagnostic(element uintptr, kind int32, focusable, focusableOK bool, focusWindow, foregroundWindow uintptr) string {
+	legacyRole, legacyState, legacyOK := inlineLegacyRoleState(element)
+	msaaRole, msaaState, msaaOK := inlineMSAAFocusedRoleState(focusWindow)
+	msaaSource := "focus"
+	if !msaaOK && foregroundWindow != focusWindow {
+		msaaRole, msaaState, msaaOK = inlineMSAAFocusedRoleState(foregroundWindow)
+		msaaSource = "foreground"
+	}
+	var nativeWindow uintptr
+	nativeHR := inlineCOMCall(comMethod(element, 36), element, uintptr(unsafe.Pointer(&nativeWindow))) // CurrentNativeWindowHandle
+	nativeMatches := int32(nativeHR) >= 0 && nativeWindow != 0 && (nativeWindow == focusWindow || nativeWindow == foregroundWindow)
+	var info guiThreadInfo
+	info.Size = uint32(unsafe.Sizeof(info))
+	guiOK, _, _ := getGUIThreadInfo.Call(0, uintptr(unsafe.Pointer(&info)))
+	caretMatches := guiOK != 0 && info.Caret != 0 && (info.Caret == focusWindow || info.Caret == foregroundWindow)
+	return fmt.Sprintf("focused_element_flag_missing|kind=%d,focusable=%t/%t,aria=%t,writable=%t,legacy=%d/%x/%t,msaa=%d/%x/%t/%s,native=%t,caret=%t",
+		kind, focusable, focusableOK, inlineEditableRole(inlineElementAriaRole(element)), inlineWritableTextPatternIsSafe(element),
+		legacyRole, legacyState, legacyOK, msaaRole, msaaState, msaaOK, msaaSource, nativeMatches, caretMatches)
+}
+
+type inlineDescendantScan struct {
+	nodes        int
+	focusClaims  int
+	verifiedEdit int
+	complete     bool
+}
+
+func inlineTreeWalkerElement(walker, method, element uintptr) (uintptr, bool) {
+	result := new(uintptr)
+	var pinned runtime.Pinner
+	pinned.Pin(result)
+	hr := inlineCOMCall(comMethod(walker, method), walker, element, uintptr(unsafe.Pointer(result)))
+	value := *result
+	pinned.Unpin()
+	return value, int32(hr) >= 0
+}
+
+// Some providers report the focused HWND as a Pane but expose the actual
+// editor beneath it. A bounded raw-tree walk may use only an element that
+// explicitly claims keyboard focus and an editable role. It never reads Name,
+// Value, or text, and a partial or ambiguous walk can never authorize input.
+func inlineFocusedEditorDescendant(walker, pane uintptr) (bool, string) {
+	scan := inlineDescendantScan{complete: true}
+	inlineScanEditorChildren(walker, pane, 0, true, &scan)
+	verified := scan.complete && scan.focusClaims == 1 && scan.verifiedEdit == 1
+	return verified, fmt.Sprintf("children=%d,focus=%d,edit=%d,complete=%t", scan.nodes, scan.focusClaims, scan.verifiedEdit, scan.complete)
+}
+
+func inlineScanEditorChildren(walker, parent uintptr, depth int, safePath bool, scan *inlineDescendantScan) {
+	const (
+		maxNodes = 64
+		maxDepth = 6
+	)
+	child, ok := inlineTreeWalkerElement(walker, 4, parent) // GetFirstChildElement
+	if !ok {
+		scan.complete = false
+		if child != 0 {
+			inlineCOMRelease(child)
+		}
+		return
+	}
+	for child != 0 {
+		if scan.nodes >= maxNodes {
+			scan.complete = false
+			inlineCOMRelease(child)
+			return
+		}
+		scan.nodes++
+		password, passwordOK := inlineElementBool(child, 35)
+		enabled, enabledOK := inlineElementBool(child, 28)
+		childSafe := safePath && passwordOK && !password && enabledOK && enabled
+		focused, focusOK := inlineElementBool(child, 26)
+		if focusOK && focused {
+			scan.focusClaims++
+			if childSafe {
+				focusable, focusableOK := inlineElementBool(child, 27)
+				var kind int32
+				kindHR := inlineCOMCall(comMethod(child, 21), child, uintptr(unsafe.Pointer(&kind)))
+				if focusableOK && focusable && int32(kindHR) >= 0 &&
+					(kind == 50004 || inlineEditableRole(inlineElementAriaRole(child)) || inlineWritableTextPatternIsSafe(child)) {
+					scan.verifiedEdit++
+				}
+			}
+		}
+		if depth < maxDepth {
+			inlineScanEditorChildren(walker, child, depth+1, childSafe, scan)
+		} else {
+			grandchild, ok := inlineTreeWalkerElement(walker, 4, child)
+			if !ok || grandchild != 0 {
+				scan.complete = false
+			}
+			if grandchild != 0 {
+				inlineCOMRelease(grandchild)
+			}
+		}
+		next, ok := inlineTreeWalkerElement(walker, 6, child) // GetNextSiblingElement
+		inlineCOMRelease(child)
+		if !ok {
+			scan.complete = false
+			if next != 0 {
+				inlineCOMRelease(next)
+			}
+			return
+		}
+		if !scan.complete {
+			if next != 0 {
+				inlineCOMRelease(next)
+			}
+			return
+		}
+		child = next
+	}
+}
+
+func focusedUIAEditRejection(focusWindow, foregroundWindow uintptr) string {
 	var automation uintptr
 	hr, _, _ := inlineCoCreateInstance.Call(uintptr(unsafe.Pointer(&clsidCUIAutomation)), 0, 1, uintptr(unsafe.Pointer(&iidIUIAutomation)), uintptr(unsafe.Pointer(&automation)))
 	if int32(hr) < 0 || automation == 0 {
-		return false
+		return "accessibility_unavailable"
 	}
 	defer inlineCOMRelease(automation)
 	var focused uintptr
 	hr = inlineCOMCall(comMethod(automation, 8), automation, uintptr(unsafe.Pointer(&focused)))
 	if int32(hr) < 0 || focused == 0 {
-		return false
+		return "focused_field_unavailable"
 	}
 	defer inlineCOMRelease(focused)
-	var kind, password, focusable, hasFocus, enabled int32
-	for _, property := range []struct {
-		index uintptr
-		out   *int32
-	}{{21, &kind}, {35, &password}, {27, &focusable}, {26, &hasFocus}, {28, &enabled}} {
-		hr = inlineCOMCall(comMethod(focused, property.index), focused, uintptr(unsafe.Pointer(property.out)))
-		if int32(hr) < 0 {
-			return false
-		}
+	password, ok := inlineElementBool(focused, 35)
+	if !ok {
+		return "password_check_unavailable"
 	}
-	if password != 0 || focusable == 0 || hasFocus == 0 || enabled == 0 {
-		return false
+	if password {
+		return "password_field"
 	}
-	if kind == 50004 || kind == 50030 { // Edit or Document
-		return true
+	enabled, ok := inlineElementBool(focused, 28)
+	if !ok {
+		return "enabled_check_unavailable"
 	}
-	if inlineEditableRole(inlineElementAriaRole(focused)) {
-		return true
+	if !enabled {
+		return "field_disabled"
+	}
+	var kind int32
+	kindHR := inlineCOMCall(comMethod(focused, 21), focused, uintptr(unsafe.Pointer(&kind)))
+	hasFocus, focusOK := inlineElementBool(focused, 26)
+	focusable, focusableOK := inlineElementBool(focused, 27)
+	if focusOK && hasFocus && focusableOK && focusable && int32(kindHR) >= 0 && kind == 50004 { // Edit. A Document alone may be read-only.
+		return ""
+	}
+	if focusOK && hasFocus && focusableOK && focusable && inlineEditableRole(inlineElementAriaRole(focused)) {
+		return ""
+	}
+	if focusOK && hasFocus && focusableOK && focusable && inlineWritableTextPatternIsSafe(focused) {
+		return ""
+	}
+	if inlineLegacyTextIsSafe(focused) {
+		return ""
+	}
+	// Chromium-based editors can expose a generic UIA focus node while their
+	// focused text role is available through the HWND's MSAA focus object.
+	// UIA must still have verified that the focused element is enabled and is
+	// not a password field before this independent role check can qualify it.
+	if inlineMSAAFocusedTextIsSafe(focusWindow) || (foregroundWindow != focusWindow && inlineMSAAFocusedTextIsSafe(foregroundWindow)) {
+		return ""
+	}
+	if !focusOK {
+		return "focus_property_unavailable"
+	}
+	// Some desktop composers return a focusable UIA pane whose focus flag is
+	// false even though the exact focused HWND reports a focused MSAA client.
+	// That generic role alone never qualifies a field. It only permits a
+	// bounded walk to an explicitly editable, focusable UIA ancestor below.
+	var msaaClientRole, msaaClientState uint32
+	var msaaClientOK bool
+	if !hasFocus && focusableOK && focusable && int32(kindHR) >= 0 && kind == 50033 {
+		msaaClientRole, msaaClientState, msaaClientOK = inlineMSAAFocusedRoleState(focusWindow)
+	}
+	msaaPaneFocus := msaaClientOK && inlineMSAAClientEditorFocusConfirmed(msaaClientRole, msaaClientState, focusable, focusableOK, true, true)
+	if !hasFocus && !msaaPaneFocus {
+		return inlineFocusDiagnostic(focused, kind, focusable, focusableOK, focusWindow, foregroundWindow)
+	}
+	if int32(kindHR) < 0 {
+		return "control_type_unavailable"
 	}
 	if !inlineCanInheritEditorRole(kind) {
-		return false
+		return "editor_role_missing"
 	}
 	// Instagram and WhatsApp Web can put UIA focus on a generic child of a
 	// contenteditable composer. Inspect only a short ancestor chain; a known
@@ -621,37 +826,75 @@ func focusedUIAEditIsSafe() bool {
 	var walker uintptr
 	hr = inlineCOMCall(comMethod(automation, 16), automation, uintptr(unsafe.Pointer(&walker))) // RawViewWalker
 	if int32(hr) < 0 || walker == 0 {
-		return false
+		return "editor_role_missing"
 	}
 	defer inlineCOMRelease(walker)
 	element := focused
-	for range 3 {
+	path := fmt.Sprintf("%d", kind)
+	for range 6 {
 		var parent uintptr
 		hr = inlineCOMCall(comMethod(walker, 3), walker, element, uintptr(unsafe.Pointer(&parent))) // GetParentElement
 		if int32(hr) < 0 || parent == 0 {
-			return false
+			return "editor_role_missing|path=" + path
 		}
 		defer inlineCOMRelease(parent)
 		password, ok := inlineElementBool(parent, 35)
-		if !ok || password {
-			return false
+		if !ok {
+			return "password_check_unavailable"
+		}
+		if password {
+			return "password_field"
 		}
 		enabled, ok := inlineElementBool(parent, 28)
-		if !ok || !enabled {
-			return false
+		if !ok {
+			return "enabled_check_unavailable"
+		}
+		if !enabled {
+			return "field_disabled"
 		}
 		var parentKind int32
 		kindOK := inlineCOMCall(comMethod(parent, 21), parent, uintptr(unsafe.Pointer(&parentKind)))
 		if int32(kindOK) < 0 {
-			return false
+			return "control_type_unavailable"
 		}
-		if parentKind == 50004 || inlineEditableRole(inlineElementAriaRole(parent)) {
+		path += fmt.Sprintf(">%d", parentKind)
+		if inlineLegacyTextIsSafe(parent) {
+			return ""
+		}
+		if parentKind == 50004 || inlineEditableRole(inlineElementAriaRole(parent)) || inlineWritableTextPatternIsSafe(parent) {
 			focusable, ok := inlineElementBool(parent, 27)
-			return ok && focusable
+			parentFocused, parentFocusOK := inlineElementBool(parent, 26)
+			// A non-focusable editor container may own the focused, focusable
+			// child returned by GetFocusedElement. Require both focus flags on
+			// that child instead of accepting an unverified container.
+			childFocusable, childOK := inlineElementBool(focused, 27)
+			if inlineEditorFocusConfirmed(hasFocus, focusOK, focusable, ok, childFocusable, childOK) {
+				return ""
+			}
+			if parentFocusOK && parentFocused && ok && focusable {
+				return ""
+			}
+			if msaaClientOK && inlineMSAAClientEditorFocusConfirmed(msaaClientRole, msaaClientState, childFocusable, childOK, focusable, ok) {
+				return ""
+			}
+			if !ok {
+				return "editor_focusability_unavailable"
+			}
+			return "editor_parent_not_focusable"
+		}
+		if !inlineCanInheritEditorRole(parentKind) {
+			if msaaPaneFocus && parentKind == 50032 { // Window; never search below a button or other unknown parent.
+				if verified, detail := inlineFocusedEditorDescendant(walker, focused); verified {
+					return ""
+				} else {
+					return "editor_role_missing|path=" + path + "," + detail
+				}
+			}
+			return "editor_role_missing|path=" + path
 		}
 		element = parent
 	}
-	return false
+	return "editor_role_missing|path=" + path
 }
 
 func injectInline(alias, content string) bool {

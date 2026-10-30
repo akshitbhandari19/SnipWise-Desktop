@@ -55,18 +55,49 @@ integrity level are also excluded. These rules do not alter the capture
 Some rich browser editors report a focused ARIA `textbox` or `searchbox` on a
 generic UI Automation pane. Those roles are eligible only after the same
 enabled, focusable and non-password checks. Unknown roles abstain.
+A focused UI Automation Document by itself can describe a read-only page, so
+it needs an independently verified editable role or writable Text+Value
+pattern before expansion.
 When a rich editor focuses a generic child node, the worker may inspect at most
-three UI Automation ancestors for a known textbox/searchbox role. The focused
-child must be a Text, Custom, Group or Pane control; button-like controls never
-inherit eligibility. Every inspected ancestor must be enabled and non-password,
-and the matching editor must be keyboard-focusable. This path remains off the
-hook callback and must be checked with physical keys in Instagram and WhatsApp
-Web as well as password fields before claiming broader app support.
+six UI Automation ancestors for a known Edit or textbox/searchbox role. The
+focused child and intermediate ancestors must be Text, Custom, Group or Pane
+controls; button-like and unknown kinds stop the walk. Every inspected ancestor
+must be enabled and non-password. The matching editor must be keyboard-
+focusable, or its actual `GetFocusedElement` child must explicitly report both
+keyboard focus and focusability. This path remains off the hook callback and needs
+physical-key and secure-field tests before claiming app support.
 Desktop composers may place their editor on a different input thread from the
 top-level window. Use the foreground input thread for the focus snapshot. A
 generic focused child may also inherit a verified UIA Edit ancestor
-under the same three-level, enabled, focusable, non-password rules. Settings may
-show only reason codes and aggregate attempt/sent counts; "sent" means Windows
+under the same six-level, enabled, focusable, non-password rules. On providers
+with limited UIA roles, a LegacyIAccessible text role may qualify only when it
+reports focused, focusable, non-read-only, non-protected, visible and available
+states. On Windows amd64 the exact focused HWND's MSAA client object may also
+provide the focused text child. This independent role check runs only after UIA
+confirms enabled and non-password; UIA focusability and control type are not
+required for this path. The foreground app window is also checked when it is a
+different HWND from the focused child. A focused, focusable UIA element or
+verified ancestor may qualify if it exposes both TextPattern and a writable
+ValuePattern. The same MSAA role and state requirements apply. Other roles or
+missing flags abstain. During local compatibility tests, Settings may show
+reason codes, aggregate attempt/sent counts, and bounded non-content
+accessibility role/state and focus-capability flags. It never shows or stores
+typed text, clip content, window titles, app names, or accessibility Name/Value.
+On a provider that returns a focusable UIA Pane without its keyboard-focus flag,
+the exact focused HWND's MSAA client focus may permit the bounded ancestor walk.
+Expansion still requires an explicitly focusable UIA Edit, ARIA textbox/searchbox,
+or writable Text+Value ancestor, plus a focusable Pane; generic MSAA client focus
+cannot by itself authorize insertion. Protected, read-only, hidden, unavailable,
+disabled, or password evidence vetoes this route. A failed local check may show
+up to seven numeric UIA control types from the ancestry path.
+If a focused Pane has no editor ancestor but the focused HWND supplies safe MSAA
+client focus, the worker may inspect a bounded raw UIA subtree under that Pane.
+Only one explicitly focused, focusable, enabled, non-password Edit, ARIA
+textbox/searchbox, or writable Text+Value descendant can qualify, and every
+intermediate node must be enabled and non-password. A partial scan, two focus
+claims, or no verified editor abstains. The scan never reads accessibility
+Name, Value, or text; local diagnostics contain only node and focus counts.
+"Sent" means Windows
 accepted the injected input, not that the target editor changed.
 
 The matcher retains at most the current `;` plus 32 allowed characters in

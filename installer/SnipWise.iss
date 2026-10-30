@@ -30,6 +30,12 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
+DisableWelcomePage=no
+DisableDirPage=no
+DisableProgramGroupPage=yes
+DisableReadyPage=no
+DisableFinishedPage=no
+InfoBeforeFile=tester-setup.txt
 
 [Files]
 Source: "{#BundleDir}\SnipWise.exe"; DestDir: "{app}"; Flags: ignoreversion

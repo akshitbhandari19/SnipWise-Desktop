@@ -46,14 +46,21 @@ const (
 	wmPalPlace      = 0x8021
 	wmPalVisible    = 0x8022
 	wmPalSay        = 0x8023
+	wmContextMenu   = 0x007B
 	wmLButtonDown   = 0x0201
 	wmLButtonUp     = 0x0202
+	wmRButtonUp     = 0x0205
 	wmMouseMove     = 0x0200
 	wmLButtonDblclk = 0x0203
 	wsExLayered     = 0x00080000
 	ulwAlpha        = 0x00000002
 	acSrcAlpha      = 1
 	biRGB           = 0
+	palMenuSettings = 1
+	palMenuHide     = 2
+	tpmRightButton  = 0x0002
+	tpmReturnCmd    = 0x0100
+	tpmNoNotify     = 0x0080
 
 	palTick       = 15 // ms per animation frame
 	palHopFor     = 560 * time.Millisecond
@@ -72,6 +79,10 @@ var (
 	createDIBSection    = syscall.NewLazyDLL("gdi32.dll").NewProc("CreateDIBSection")
 	updateLayeredWindow = user32.NewProc("UpdateLayeredWindow")
 	setCapture          = user32.NewProc("SetCapture")
+	createPopupMenu     = user32.NewProc("CreatePopupMenu")
+	appendMenuW         = user32.NewProc("AppendMenuW")
+	trackPopupMenuEx    = user32.NewProc("TrackPopupMenuEx")
+	destroyMenu         = user32.NewProc("DestroyMenu")
 	palCurrent          atomic.Pointer[pixelPal]
 )
 
@@ -106,6 +117,8 @@ type pixelPal struct {
 	sprite       *image.NRGBA // cropped to the character's opaque bounds
 	onCorner     func(string)
 	onOpen       func()
+	onSettings   func()
+	onHide       func()
 
 	// Fields below are touched only by the pal's message-loop thread.
 	pressed    bool
@@ -156,12 +169,12 @@ func cropOpaque(src image.Image) *image.NRGBA {
 	return out
 }
 
-func newPixelPal(corner string, onCorner func(string), onOpen func()) *pixelPal {
+func newPixelPal(corner string, onCorner func(string), onOpen, onSettings, onHide func()) *pixelPal {
 	decoded, err := png.Decode(bytes.NewReader(palPNG))
 	if err != nil {
 		return nil
 	}
-	p := &pixelPal{sprite: cropOpaque(decoded), onCorner: onCorner, onOpen: onOpen}
+	p := &pixelPal{sprite: cropOpaque(decoded), onCorner: onCorner, onOpen: onOpen, onSettings: onSettings, onHide: onHide}
 	initial := parsePalPlacement(corner)
 	p.placement.Store(&initial)
 	p.visible.Store(true)
@@ -490,6 +503,33 @@ func (p *pixelPal) bounce(hwnd uintptr, amount float64) {
 	p.startAnimation(hwnd)
 }
 
+func (p *pixelPal) showContextMenu(hwnd uintptr) {
+	menu, _, _ := createPopupMenu.Call()
+	if menu == 0 {
+		return
+	}
+	defer destroyMenu.Call(menu)
+	settingsLabel := utf16Ptr("Settings")
+	hideLabel := utf16Ptr("Hide Pal")
+	appendMenuW.Call(menu, 0, palMenuSettings, uintptr(unsafe.Pointer(settingsLabel)))
+	appendMenuW.Call(menu, 0, palMenuHide, uintptr(unsafe.Pointer(hideLabel)))
+	var cursor point
+	getCursorPos.Call(uintptr(unsafe.Pointer(&cursor)))
+	foregroundWindow.Call(hwnd)
+	choice, _, _ := trackPopupMenuEx.Call(menu, tpmRightButton|tpmReturnCmd|tpmNoNotify, uintptr(cursor.X), uintptr(cursor.Y), hwnd, 0)
+	postMessageW.Call(hwnd, 0, 0, 0) // Let Windows dismiss a reopened popup after an outside click.
+	switch choice {
+	case palMenuSettings:
+		if p.onSettings != nil {
+			go p.onSettings()
+		}
+	case palMenuHide:
+		if p.onHide != nil {
+			go p.onHide()
+		}
+	}
+}
+
 func pixelPalWindowProc(hwnd uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 	if msg == wmDestroy {
 		// Only the character window ends the shared message loop.
@@ -504,6 +544,12 @@ func pixelPalWindowProc(hwnd uintptr, msg uint32, wparam, lparam uintptr) uintpt
 	}
 	if p != nil && p.hwnd.Load() == hwnd {
 		switch msg {
+		case wmRButtonUp:
+			p.showContextMenu(hwnd)
+			return 0
+		case wmContextMenu:
+			p.showContextMenu(hwnd)
+			return 0
 		case wmPalReact:
 			p.express(hwnd, emoteSparkle)
 			p.bounce(hwnd, 0.22)

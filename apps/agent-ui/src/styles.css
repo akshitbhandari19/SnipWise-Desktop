@@ -2355,16 +2355,17 @@ body {
   font: 550 14px/1 "Bricolage Grotesque", sans-serif;
 }
 
-.sidebar-folder-row { display: flex; align-items: center; min-width: 0; }
+.sidebar-folder-row { position: relative; display: flex; align-items: center; min-width: 0; padding-right: 46px; }
 .sidebar-folder-row .folder-item { min-width: 0; flex: 1; gap: 7px; padding-inline: 8px; }
 .sidebar-folder-row .folder-disclosure { flex: none; width: 14px; margin: 0; display: grid; place-items: center; }
 .sidebar-folder-row .folder-disclosure svg { transition: transform .18s ease; }
 .sidebar-folder-row .folder-disclosure svg.is-collapsed { transform: rotate(-90deg); }
 .sidebar-folder-row .folder-row-name { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; font: inherit; }
-.sidebar-folder-row .folder-row-count { margin-left: auto; }
-.folder-add-child { flex: none; width: 23px; height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ink-muted); opacity: 0; }
-.sidebar-folder-row:hover .folder-add-child, .folder-add-child:focus-visible { opacity: 1; }
-.folder-add-child:hover { background: var(--surface-hover); color: var(--ink); }
+.sidebar-folder-row .folder-row-count { min-width: 3ch; margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }
+.folder-add-child, .folder-rename { position: absolute; right: 0; flex: none; width: 23px; height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ink-muted); opacity: 0; pointer-events: none; }
+.folder-rename { right: 23px; }
+.sidebar-folder-row:hover .folder-add-child, .sidebar-folder-row:hover .folder-rename, .sidebar-folder-row:focus-within .folder-add-child, .sidebar-folder-row:focus-within .folder-rename { opacity: 1; pointer-events: auto; }
+.folder-add-child:hover, .folder-rename:hover { background: var(--surface-hover); color: var(--ink); }
 .folder-tree-option { min-width: 0; display: inline-flex; align-items: center; gap: 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .folder-tree-option svg { flex: none; }
 .move-folder-list button > .folder-tree-option, .dock-folder-list button > .folder-tree-option { flex: 1; }
@@ -3949,6 +3950,7 @@ body {
 .settings-group-title h2 { margin: 0 0 4px; font: 700 18px/1.2 "Bricolage Grotesque", sans-serif; }
 .settings-group-title p,
 .settings-note { margin: 0; color: var(--ink-muted); font: 400 12px/1.5 "Bricolage Grotesque", sans-serif; }
+.inline-status { overflow-wrap: anywhere; }
 .settings-segments { display: flex; flex-wrap: wrap; gap: 8px; }
 .settings-segments button { min-width: 105px; min-height: 39px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 15px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-soft); color: var(--ink-secondary); font: 600 13px/1 "Bricolage Grotesque", sans-serif; }
 .settings-segments button.is-active { border-color: var(--ink); background: var(--ink); color: var(--canvas); }
@@ -4509,3 +4511,21 @@ body {
 }
 ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--ink) 32%, transparent); border-width: 2px; }
 ::-webkit-scrollbar-button { display: none; height: 0; width: 0; }
+
+/* Dashboard bulk actions stay in the heading; the dock remains single-clip. */
+.selection-move { width: 155px; flex: none; }
+.selection-move .select-trigger { min-height: 31px; padding-inline: 9px; font-size: 11px; }
+.library-selection-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.library-selection-actions .selection-count { color: var(--ink-secondary); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.library-selection-actions .button-text { min-height: 31px; }
+.library-selection-actions .is-danger { color: #bf4545; }
+.bulk-action-root { position: relative; }
+.bulk-action-trigger { display: inline-flex; align-items: center; gap: 5px; }
+.bulk-action-menu { position: absolute; z-index: 35; top: calc(100% + 7px); right: 0; width: 208px; display: grid; gap: 2px; padding: 6px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface-raised); box-shadow: var(--shadow-overlay); }
+.bulk-action-menu button { min-height: 34px; display: flex; align-items: center; gap: 9px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); font: 550 12px/1 "Bricolage Grotesque", sans-serif; text-align: left; }
+.bulk-action-menu button:hover:not(:disabled), .bulk-action-menu button:focus-visible { background: var(--surface-hover); }
+.bulk-action-menu button:disabled { opacity: .45; cursor: not-allowed; }
+.bulk-action-menu button.is-danger { color: #bf4545; }
+.snip-card.is-selection-active .card-action-cluster, .snip-card.is-selection-active .card-quick-actions, .snip-card.is-selection-active .card-copy, .snip-card.is-selection-active .card-convert { opacity: 0; pointer-events: none; }
+.pal-toggle.is-active { color: var(--accent); }
+@media (max-width: 740px) { .library-selection-actions .selection-count { display: none; } .selection-move { width: 122px; } }

@@ -245,22 +245,18 @@ func runDesktop(ctx context.Context, a *app.App, host *desktop.Host, localStore 
 		if err != nil {
 			return err
 		}
-		if surface == "dashboard" {
-			payload.InternalID = id.String()
-		}
+		payload.InternalID = id.String()
 		return host.BeginSnipDrag(payload, surface)
 	})
 	bridge.SetDragHandle(host.ShowDragHandle, host.HideDragHandle)
 	bridge.SetPaste(host.PasteIntoPrevious)
-	host.SetDragHandle(func(surface, id string) (platform.DragPayload, error) {
+	host.SetDragHandle(func(_ string, id string) (platform.DragPayload, error) {
 		parsed, err := uuid.Parse(id)
 		if err != nil {
 			return platform.DragPayload{}, err
 		}
 		payload, err := dragPayload(parsed)
-		if err == nil && surface == "dashboard" {
-			payload.InternalID = id
-		}
+		payload.InternalID = id
 		return payload, err
 	}, func(surface, id string, double bool) {
 		host.Emit(surface, "snipwise-handle-click", map[string]any{"id": id, "double": double})
@@ -269,6 +265,17 @@ func runDesktop(ctx context.Context, a *app.App, host *desktop.Host, localStore 
 	bridge.SetInlineControl(host.SetInlineOptions)
 	bridge.SetInlineStatus(func() any { return host.InlineStatus() })
 	bridge.SetMascotControls(host.SetMascot)
+	host.SetMascotToggleHandler(func() {
+		toggleCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, err := bridge.ToggleMascot(toggleCtx)
+		cancel()
+		if err != nil {
+			slog.Warn("could not toggle pixel pal", slog.Any("err", err))
+			return
+		}
+		host.Emit("dashboard", "snipwise-settings-changed", nil)
+		host.Emit("shelf", "snipwise-settings-changed", nil)
+	})
 	bridge.SetSoundControl(host.SetSoundEnabled)
 	apiURL := controlPlaneURL()
 	accountClient, err := account.New(apiURL, secrets.Keyring{})

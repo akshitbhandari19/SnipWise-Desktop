@@ -1,5 +1,8 @@
 # Shipping SnipWise to other people
 
+For a direct-download Windows beta with installer screens and no commands for
+testers, follow [the GitHub tester installer guide](GITHUB-TESTER-INSTALLER.md).
+
 The Windows test bundle (`Start-SnipWise-Test.cmd`) runs a private copy of the
 account API on your PC and connects it straight to your Neon database. That is
 fine for you and impossible to ship: everyone would need your database
@@ -145,7 +148,9 @@ bash scripts/build-windows-installer.sh
 
 This writes `dist/installer/SnipWise-Setup-0.2.0-x64.exe` and its `.sha256`.
 It is **unsigned** until you sign the app executable and installer with your
-release certificate; the script never reads a signing key. The installer adds
+release certificate; the script never reads a signing key. Sign the app before
+building the installer, sign the installer afterward, then regenerate its
+checksum. The installer adds
 Start-menu and optional desktop shortcuts, checks for WebView2 Runtime,
 installs Microsoft's bootstrapper if needed, and provides ordinary uninstall.
 It does not include the local test API or database credential.

@@ -176,6 +176,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/snips/{id}/paste", s.auth(s.pasteSnip))
 	mux.HandleFunc("POST /v1/drag-handle/hide", s.auth(s.dragHandleHide))
 	mux.HandleFunc("POST /v1/folders", s.auth(s.createFolder))
+	mux.HandleFunc("POST /v1/folders/{id}/rename", s.auth(s.renameFolder))
 	mux.HandleFunc("POST /v1/snips/{id}/{action}", s.auth(s.changeSnip))
 	mux.HandleFunc("POST /v1/hide", s.auth(func(w http.ResponseWriter, r *http.Request) {
 		if s.hide != nil {
@@ -477,6 +478,33 @@ func (s *Server) createFolder(w http.ResponseWriter, r *http.Request) {
 		entry.ParentId = folder.ParentID.String()
 	}
 	writeProto(w, entry)
+}
+
+func (s *Server) renameFolder(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		http.Error(w, "invalid folder id", http.StatusBadRequest)
+		return
+	}
+	// Reuse the existing protobuf name field; parent changes are not accepted
+	// by this action, and folder identifiers stay stable for nested clips.
+	input := new(localv1.CreateFolderRequest)
+	if !readProto(w, r, input) {
+		return
+	}
+	if input.ParentId != "" {
+		http.Error(w, "rename cannot change the parent folder", http.StatusBadRequest)
+		return
+	}
+	if err := s.store.RenameFolder(r.Context(), id, input.Name); err != nil {
+		if errors.Is(err, store.ErrFolderNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) changeSnip(w http.ResponseWriter, r *http.Request) {

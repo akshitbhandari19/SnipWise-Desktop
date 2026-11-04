@@ -21,7 +21,9 @@ else
 fi
 output="$repo_root/dist/installer/$version"
 mkdir -p "$output"
-"$iscc" "/DMyVersion=$version" "/DBundleDir=$(windows_path "$bundle")" "/DWebView2Bootstrapper=$(windows_path "$bootstrapper")" "/DOutputDir=$(windows_path "$output")" "$(windows_path "$repo_root/installer/SnipWise.iss")"
+# Git Bash/MSYS otherwise rewrites the native Inno Setup /D switches as paths.
+# Every filesystem argument below is already converted explicitly for Windows.
+MSYS2_ARG_CONV_EXCL='*' "$iscc" "/DMyVersion=$version" "/DBundleDir=$(windows_path "$bundle")" "/DWebView2Bootstrapper=$(windows_path "$bootstrapper")" "/DOutputDir=$(windows_path "$output")" "$(windows_path "$repo_root/installer/SnipWise.iss")"
 installer="$output/SnipWise-Setup-$version-x64.exe"
 [[ -s "$installer" ]] || { echo "Installer compilation did not produce the expected file" >&2; exit 1; }
 (cd "$output" && sha256sum "$(basename "$installer")" > "$(basename "$installer").sha256")

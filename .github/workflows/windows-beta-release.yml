@@ -214,12 +214,10 @@ jobs:
         run: |
           tag="beta-$SNIPWISE_RELEASE_VERSION"
           repo="AkshitBhandariCodes/DownloadSnipWise"
+          asset_dir="dist/installer/$SNIPWISE_RELEASE_VERSION"
+          installer_name="SnipWise-Setup-$SNIPWISE_RELEASE_VERSION-x64.exe"
           notes_file="$(cygpath -u "$RUNNER_TEMP")/snipwise-release-notes.md"
           gh --version
-          if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
-            echo "Release $tag already exists in $repo" >&2
-            exit 1
-          fi
           cat > "$notes_file" <<EOF
           SnipWise $SNIPWISE_RELEASE_VERSION first-draft beta
 
@@ -227,11 +225,84 @@ jobs:
 
           Update source commit: $GITHUB_SHA
           EOF
-          gh release create "$tag" \
-            "dist/installer/$SNIPWISE_RELEASE_VERSION/SnipWise-Setup-$SNIPWISE_RELEASE_VERSION-x64.exe" \
-            "dist/installer/$SNIPWISE_RELEASE_VERSION/SnipWise-Setup-$SNIPWISE_RELEASE_VERSION-x64.exe.sha256" \
-            "dist/installer/$SNIPWISE_RELEASE_VERSION/snipwise-update.json" \
-            "dist/installer/$SNIPWISE_RELEASE_VERSION/snipwise-update.json.sig" \
-            --repo "$repo" --target main --prerelease --latest=false \
-            --title "SnipWise $SNIPWISE_RELEASE_VERSION beta" \
-            --notes-file "$notes_file"
+
+          retry_api() {
+            local description="$1"
+            shift
+            local attempt
+            for attempt in 1 2 3 4; do
+              if "$@"; then return 0; fi
+              if [[ "$attempt" == 4 ]]; then
+                echo "$description failed after $attempt attempts" >&2
+                return 1
+              fi
+              echo "$description failed on attempt $attempt; retrying after $((attempt * 10)) seconds" >&2
+              sleep $((attempt * 10))
+            done
+          }
+
+          release_exists() { gh release view "$tag" --repo "$repo" >/dev/null 2>&1; }
+
+          # GitHub can return HTTP 500 after persisting a release. Re-check after
+          # every failed create so a retry resumes instead of colliding with it.
+          if ! release_exists; then
+            created=false
+            for attempt in 1 2 3 4; do
+              if gh release create "$tag" --repo "$repo" --target main --prerelease --latest=false --title "SnipWise $SNIPWISE_RELEASE_VERSION beta" --notes-file "$notes_file"; then
+                created=true
+                break
+              fi
+              if release_exists; then
+                echo "Create returned an error, but $tag now exists; resuming publication."
+                created=true
+                break
+              fi
+              if [[ "$attempt" != 4 ]]; then sleep $((attempt * 10)); fi
+            done
+            [[ "$created" == true ]] || { echo "Unable to create or recover $tag" >&2; exit 1; }
+          fi
+
+          release_json="$(retry_api "Read release metadata" gh release view "$tag" --repo "$repo" --json tagName,name,isDraft,isPrerelease,body,targetCommitish)"
+          printf '%s' "$release_json" | jq -e \
+            --arg tag "$tag" \
+            --arg title "SnipWise $SNIPWISE_RELEASE_VERSION beta" \
+            --arg sha "$GITHUB_SHA" \
+            '.tagName == $tag and .name == $title and (.isDraft | not) and .isPrerelease and .targetCommitish == "main" and (.body | contains("Update source commit: " + $sha))' >/dev/null || {
+              echo "Refusing to overwrite conflicting release $tag" >&2
+              exit 1
+            }
+
+          retry_api "Refresh release metadata" gh release edit "$tag" --repo "$repo" --target main --prerelease --latest=false --title "SnipWise $SNIPWISE_RELEASE_VERSION beta" --notes-file "$notes_file"
+          retry_api "Upload release assets" gh release upload "$tag" \
+            "$asset_dir/$installer_name" \
+            "$asset_dir/$installer_name.sha256" \
+            "$asset_dir/snipwise-update.json" \
+            "$asset_dir/snipwise-update.json.sig" \
+            --repo "$repo" --clobber
+
+          assets_json="$(retry_api "Read release assets" gh release view "$tag" --repo "$repo" --json assets --jq '.assets')"
+          printf '%s' "$assets_json" | jq -e \
+            --arg installer "$installer_name" \
+            'map(.name) | sort == ([$installer, ($installer + ".sha256"), "snipwise-update.json", "snipwise-update.json.sig"] | sort)' >/dev/null || {
+              echo "Release asset set is incomplete or unexpected" >&2
+              exit 1
+            }
+
+          downloaded=false
+          for attempt in 1 2 3 4; do
+            verify_dir="$(cygpath -u "$RUNNER_TEMP")/release-verify-$attempt"
+            mkdir -p "$verify_dir"
+            if gh release download "$tag" --repo "$repo" --dir "$verify_dir"; then
+              downloaded=true
+              break
+            fi
+            if [[ "$attempt" != 4 ]]; then sleep $((attempt * 10)); fi
+          done
+          [[ "$downloaded" == true ]] || { echo "Unable to download published assets for verification" >&2; exit 1; }
+
+          cmp "$asset_dir/$installer_name" "$verify_dir/$installer_name"
+          cmp "$asset_dir/$installer_name.sha256" "$verify_dir/$installer_name.sha256"
+          cmp "$asset_dir/snipwise-update.json" "$verify_dir/snipwise-update.json"
+          cmp "$asset_dir/snipwise-update.json.sig" "$verify_dir/snipwise-update.json.sig"
+          (cd "$verify_dir" && sha256sum -c "$installer_name.sha256")
+          go run ./agent/cmd/snipwise-update-manifest verify "$SNIPWISE_RELEASE_VERSION" "$verify_dir/$installer_name" DHB9XOUId9hsmtxpqymdlUO8AWWWkOVcz0OHKA+pSVw=

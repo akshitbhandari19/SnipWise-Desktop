@@ -52,9 +52,14 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 [Run]
 Filename: "{tmp}\MicrosoftEdgeWebView2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Installing Microsoft Edge WebView2 Runtime..."; Flags: waituntilterminated; Check: not WebView2Installed
 Filename: "{app}\SnipWise.exe"; Description: "Launch SnipWise"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\SnipWise.exe"; Flags: nowait skipifnotsilent
+Filename: "{app}\SnipWise.exe"; Flags: nowait skipifnotsilent; Check: ShouldLaunchAfterSilentInstall
 
 [Code]
+function ShouldLaunchAfterSilentInstall: Boolean;
+begin
+  Result := CompareText(ExpandConstant('{param:NoLaunch|0}'), '1') <> 0;
+end;
+
 function WebView2Installed: Boolean;
 var
   Version: string;

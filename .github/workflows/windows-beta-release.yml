@@ -179,15 +179,26 @@ jobs:
         if: steps.credentials.outputs.enabled == 'true'
         shell: pwsh
         run: |
-          $installer = "dist/installer/$env:SNIPWISE_RELEASE_VERSION/SnipWise-Setup-$env:SNIPWISE_RELEASE_VERSION-x64.exe"
-          & $installer /SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
-          if ($LASTEXITCODE -ne 0) { throw 'Silent installation failed' }
+          $installer = (Resolve-Path "dist/installer/$env:SNIPWISE_RELEASE_VERSION/SnipWise-Setup-$env:SNIPWISE_RELEASE_VERSION-x64.exe").Path
+          $installLog = Join-Path $env:RUNNER_TEMP 'snipwise-install.log'
+          $arguments = @('/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOCANCEL', '/NORESTARTAPPLICATIONS', '/NoLaunch=1', "/LOG=$installLog")
+          $process = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
+          if (Test-Path $installLog) { Get-Content $installLog }
+          if ($process.ExitCode -ne 0) { throw "Silent installation failed with exit code $($process.ExitCode)" }
           $installed = Join-Path $env:LOCALAPPDATA 'Programs\SnipWise\SnipWise.exe'
           $bundled = "dist/SnipWise-$env:SNIPWISE_RELEASE_VERSION/SnipWise.exe"
           if (-not (Test-Path $installed) -or -not (Test-Path (Join-Path (Split-Path $installed) 'www\index.html'))) {
             throw 'Installer did not write the application and UI bundle'
           }
           if ((Get-FileHash $installed).Hash -ne (Get-FileHash $bundled).Hash) { throw 'Installed executable differs from release bundle' }
+
+      - name: Upload installer smoke log
+        if: always() && steps.credentials.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer-smoke-${{ steps.version.outputs.version }}
+          path: ${{ runner.temp }}/snipwise-install.log
+          if-no-files-found: warn
 
       - uses: actions/upload-artifact@v4
         with:

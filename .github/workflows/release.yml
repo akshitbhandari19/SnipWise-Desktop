@@ -1,12 +1,12 @@
-name: release
+name: legacy release preview
 
+# The original GoReleaser config does not package the embedded www/ UI or the
+# signed beta update manifest. This legacy workflow may only build snapshots.
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   goreleaser:
@@ -24,8 +24,7 @@ jobs:
       - name: Run goreleaser
         uses: goreleaser/goreleaser-action@v6
         with:
-          # Not --clean: the action caches the build directory between runs.
-          args: release --clean
+          args: release --snapshot --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -45,7 +44,7 @@ jobs:
         with:
           context: .
           file: infra/dockerfiles/api.Dockerfile
-          push: true
+          push: false
           tags: |
             ghcr.io/${{ github.repository }}/api:${{ github.ref_name }}
             ghcr.io/${{ github.repository }}/api:latest
@@ -57,7 +56,7 @@ jobs:
         with:
           context: .
           file: infra/dockerfiles/worker.Dockerfile
-          push: true
+          push: false
           tags: |
             ghcr.io/${{ github.repository }}/worker:${{ github.ref_name }}
             ghcr.io/${{ github.repository }}/worker:latest

@@ -8,6 +8,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -34,9 +35,13 @@ import (
 	"github.com/snipwise/agent/internal/platform/desktop"
 	"github.com/snipwise/agent/internal/platform/paths"
 	"github.com/snipwise/agent/internal/platform/secrets"
+	platformupdates "github.com/snipwise/agent/internal/platform/updates"
 	"github.com/snipwise/agent/internal/store"
+	"github.com/snipwise/agent/internal/update"
 	"github.com/snipwise/pkg/snipmodel"
 )
+
+var updateOnExit *update.Ready
 
 func main() {
 	// os.Exit lives here, not in run, so that run's defers have already
@@ -46,6 +51,19 @@ func main() {
 		fmt.Fprintf(os.Stderr, "snipwise-agent: %v\n", err)
 		os.Exit(1)
 	}
+	if updateOnExit != nil {
+		if err := launchVerifiedUpdate(updateOnExit, platformupdates.Installer{}); err != nil {
+			fmt.Fprintf(os.Stderr, "snipwise-agent: %v\n", err)
+			os.Exit(1)
+		}
+	}
+}
+
+func launchVerifiedUpdate(ready *update.Ready, installer platform.UpdateInstaller) error {
+	if ready == nil || !ready.Verify() {
+		return errors.New("update: staged installer failed final verification")
+	}
+	return installer.Launch(ready.Path)
 }
 
 func run() error {
@@ -209,6 +227,10 @@ func runDesktop(ctx context.Context, a *app.App, host *desktop.Host, localStore 
 	}
 	bridge.SetOpenDashboard(host.OpenDashboard)
 	bridge.SetOpenConversion(host.OpenConversion)
+	bridge.SetOpenIslandConversion(host.OpenIslandConversion)
+	if releaseBuild {
+		bridge.DisableNearby()
+	}
 	bridge.SetImageWriter(func(ctx context.Context, png []byte) error {
 		_, err := clip.WriteImage(ctx, png)
 		return err
@@ -221,6 +243,7 @@ func runDesktop(ctx context.Context, a *app.App, host *desktop.Host, localStore 
 	bridge.SetDockControls(host.BeginDockDrag, host.MoveDockDrag, host.EndDockDrag, host.PlaceDock)
 	bridge.SetDashboardControls(host.DashboardAction)
 	bridge.SetConversionControls(host.ConversionAction)
+	bridge.SetIslandControls(host.IslandAction)
 	// dragPayload reads one clip for a native drag; the clipboard is never touched.
 	dragPayload := func(id uuid.UUID) (platform.DragPayload, error) {
 		snip, err := localStore.GetSnip(ctx, id)
@@ -278,9 +301,12 @@ func runDesktop(ctx context.Context, a *app.App, host *desktop.Host, localStore 
 	})
 	bridge.SetSoundControl(host.SetSoundEnabled)
 	apiURL := controlPlaneURL()
-	accountClient, err := account.New(apiURL, secrets.Keyring{})
-	if err != nil {
-		return err
+	var accountClient *account.Client
+	if apiURL != "" {
+		accountClient, err = account.New(apiURL, secrets.Keyring{})
+		if err != nil {
+			return err
+		}
 	}
 	bridge.SetAccount(accountClient)
 	clientID, clientSecret := strings.TrimSpace(os.Getenv("SNIPWISE_GOOGLE_CLIENT_ID")), strings.TrimSpace(os.Getenv("SNIPWISE_GOOGLE_CLIENT_SECRET"))
@@ -303,34 +329,57 @@ func runDesktop(ctx context.Context, a *app.App, host *desktop.Host, localStore 
 	drive := &driveauth.Connector{ClientID: clientID, ClientSecret: clientSecret, Secrets: secrets.Keyring{}, Browser: browser.System{}}
 	slog.Info("Google OAuth availability", slog.Bool("clientIDPresent", clientID != ""), slog.Bool("clientSecretPresent", clientSecret != ""))
 	bridge.SetDrive(drive)
-	cloudEngine := &cloud.Engine{Local: localStore, Account: accountClient, Drive: drive, OnChanged: host.NotifyLibraryChanged}
-	var syncNoticeMu sync.Mutex
-	lastSyncFailure := ""
-	cloudEngine.OnComplete = func(result cloud.Result, runErr error) {
-		syncNoticeMu.Lock()
-		if runErr != nil {
-			if runErr.Error() == lastSyncFailure {
-				syncNoticeMu.Unlock()
+	var cloudEngine *cloud.Engine
+	if accountClient != nil {
+		cloudEngine = &cloud.Engine{Local: localStore, Account: accountClient, Drive: drive, OnChanged: host.NotifyLibraryChanged}
+		var syncNoticeMu sync.Mutex
+		lastSyncFailure := ""
+		cloudEngine.OnComplete = func(result cloud.Result, runErr error) {
+			syncNoticeMu.Lock()
+			if runErr != nil {
+				if runErr.Error() == lastSyncFailure {
+					syncNoticeMu.Unlock()
+					return
+				}
+				lastSyncFailure = runErr.Error()
+			} else {
+				lastSyncFailure = ""
+			}
+			syncNoticeMu.Unlock()
+			if runErr != nil {
+				host.Say("Sync needs attention", "Open Dashboard for details")
+				host.Emit("dashboard", "snipwise-sync", map[string]any{"outcome": "failed"})
 				return
 			}
-			lastSyncFailure = runErr.Error()
-		} else {
-			lastSyncFailure = ""
+			if result.UploadedClips+result.DownloadedClips+result.UploadedFolders+result.DownloadedFolders == 0 {
+				return
+			}
+			body := fmt.Sprintf("%d clips up · %d down", result.UploadedClips, result.DownloadedClips)
+			host.Say("Sync complete", body)
+			host.Emit("dashboard", "snipwise-sync", map[string]any{"outcome": "completed", "uploadedClips": result.UploadedClips, "downloadedClips": result.DownloadedClips, "uploadedFolders": result.UploadedFolders, "downloadedFolders": result.DownloadedFolders})
 		}
-		syncNoticeMu.Unlock()
-		if runErr != nil {
-			host.Say("Sync needs attention", "Open Dashboard for details")
-			host.Emit("dashboard", "snipwise-sync", map[string]any{"outcome": "failed"})
-			return
-		}
-		if result.UploadedClips+result.DownloadedClips+result.UploadedFolders+result.DownloadedFolders == 0 {
-			return
-		}
-		body := fmt.Sprintf("%d clips up · %d down", result.UploadedClips, result.DownloadedClips)
-		host.Say("Sync complete", body)
-		host.Emit("dashboard", "snipwise-sync", map[string]any{"outcome": "completed", "uploadedClips": result.UploadedClips, "downloadedClips": result.DownloadedClips, "uploadedFolders": result.UploadedFolders, "downloadedFolders": result.DownloadedFolders})
+		bridge.SetCloud(cloudEngine)
 	}
-	bridge.SetCloud(cloudEngine)
+	var updateMu sync.Mutex
+	var staged *update.Ready
+	bridge.SetUpdateControls(func() string {
+		updateMu.Lock()
+		defer updateMu.Unlock()
+		if staged == nil {
+			return ""
+		}
+		return staged.Version
+	}, func() bool {
+		updateMu.Lock()
+		ready := staged
+		updateMu.Unlock()
+		if ready == nil || !ready.Verify() {
+			return false
+		}
+		// Let the HTTP response reach the webview before closing its window.
+		go host.RequestQuit()
+		return true
+	})
 	if err := bridge.Start(); err != nil {
 		return err
 	}
@@ -341,6 +390,62 @@ func runDesktop(ctx context.Context, a *app.App, host *desktop.Host, localStore 
 	}()
 	agentCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	updateDone := make(chan struct{})
+	if releaseBuild {
+		publicKey, decodeErr := base64.StdEncoding.DecodeString(releaseUpdatePublicKey)
+		if decodeErr != nil || len(publicKey) != 32 {
+			return errors.New("release update public key is missing or invalid")
+		}
+		stageDir, pathErr := (paths.Local{}).UpdateDirectory()
+		if pathErr != nil {
+			return pathErr
+		}
+		client := update.Client{FeedURL: releaseUpdateFeedURL, PublicKey: publicKey, Current: app.Version, Store: platformupdates.FileStore{Dir: stageDir}}
+		go func() {
+			defer close(updateDone)
+			check := func() {
+				ready, err := client.Check(agentCtx)
+				if err != nil {
+					if !errors.Is(err, context.Canceled) {
+						slog.Warn("update check unavailable", slog.Any("err", err))
+					}
+					return
+				}
+				if ready == nil {
+					return
+				}
+				updateMu.Lock()
+				alreadyStaged := staged != nil && staged.Version == ready.Version
+				staged = ready
+				updateMu.Unlock()
+				if !alreadyStaged {
+					host.Emit("dashboard", "snipwise-update", map[string]any{"version": ready.Version})
+					host.Emit("island", "snipwise-update", map[string]any{"version": ready.Version})
+					host.OpenDashboard()
+					const title = "SnipWise update ready"
+					body := "Open Dashboard to install version " + ready.Version + " now, or quit from the tray later"
+					if !host.Say(title, body) {
+						if notifyErr := host.Notify(title, body); notifyErr != nil {
+							slog.Warn("could not show update notice", slog.Any("err", notifyErr))
+						}
+					}
+				}
+			}
+			check()
+			ticker := time.NewTicker(30 * time.Minute)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-agentCtx.Done():
+					return
+				case <-ticker.C:
+					check()
+				}
+			}
+		}()
+	} else {
+		close(updateDone)
+	}
 	if usesLocalAPI(apiURL) {
 		// Keep the bundled account API running: start it now and bring it
 		// back if it stops, so sign-in never needs the launcher again.
@@ -365,6 +470,9 @@ func runDesktop(ctx context.Context, a *app.App, host *desktop.Host, localStore 
 	}
 	go func() {
 		attempt := func() {
+			if accountClient == nil || cloudEngine == nil {
+				return
+			}
 			preferences, err := localStore.GetSettings(agentCtx)
 			if err != nil || preferences.SyncMode != "automatic" {
 				return
@@ -398,11 +506,19 @@ func runDesktop(ctx context.Context, a *app.App, host *desktop.Host, localStore 
 	windowErr := host.Run(agentCtx, bridge.URL(), bridge.Token())
 	cancel()
 	agentErr := <-agentDone
+	<-updateDone
 	if windowErr != nil && !isExpectedShutdown(windowErr) {
 		return windowErr
 	}
 	if agentErr != nil && !isExpectedShutdown(agentErr) {
 		return agentErr
+	}
+	select {
+	case <-host.Quit():
+		updateMu.Lock()
+		updateOnExit = staged
+		updateMu.Unlock()
+	default:
 	}
 	return nil
 }

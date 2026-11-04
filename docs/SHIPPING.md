@@ -116,11 +116,13 @@ variables and use `infra/dockerfiles/api.Dockerfile`.
 SNIPWISE_RELEASE_API_URL=https://snipwise-api.fly.dev \
 SNIPWISE_RELEASE_GOOGLE_CLIENT_ID=…apps.googleusercontent.com \
 SNIPWISE_RELEASE_GOOGLE_CLIENT_SECRET=… \
-SNIPWISE_RELEASE_VERSION=0.2.0 \
+SNIPWISE_UPDATE_PUBLIC_KEY=DHB9XOUId9hsmtxpqymdlUO8AWWWkOVcz0OHKA+pSVw= \
+SNIPWISE_UPDATE_REPOSITORY=AkshitBhandariCodes/DownloadSnipWise \
+SNIPWISE_RELEASE_VERSION=0.3.0 \
 bash scripts/package-windows-release.sh
 ```
 
-`dist/SnipWise-0.2.0/` then contains `SnipWise.exe` and `www/`. The script
+`dist/SnipWise-0.3.0/` then contains `SnipWise.exe` and `www/`. The script
 rejects a local/test API, an invalid client ID, an existing version folder,
 or an artifact containing a database URL marker. It never prints the OAuth
 client secret. The public build excludes the local test API launcher and uses
@@ -140,13 +142,13 @@ the **Evergreen WebView2 Runtime Bootstrapper** from
 from WSL (using your actual bootstrapper and `ISCC.exe` paths):
 
 ```bash
-SNIPWISE_RELEASE_VERSION=0.2.0 \
+SNIPWISE_RELEASE_VERSION=0.3.0 \
 SNIPWISE_WEBVIEW2_BOOTSTRAPPER=/mnt/c/path/to/MicrosoftEdgeWebView2Setup.exe \
 SNIPWISE_ISCC='/mnt/c/Program Files (x86)/Inno Setup 6/ISCC.exe' \
 bash scripts/build-windows-installer.sh
 ```
 
-This writes `dist/installer/SnipWise-Setup-0.2.0-x64.exe` and its `.sha256`.
+This writes `dist/installer/0.3.0/SnipWise-Setup-0.3.0-x64.exe` and its `.sha256`.
 It is **unsigned** until you sign the app executable and installer with your
 release certificate; the script never reads a signing key. Sign the app before
 building the installer, sign the installer afterward, then regenerate its
@@ -155,10 +157,11 @@ Start-menu and optional desktop shortcuts, checks for WebView2 Runtime,
 installs Microsoft's bootstrapper if needed, and provides ordinary uninstall.
 It does not include the local test API or database credential.
 
-**Do not push a `v*` tag yet.** The existing `.github/workflows/release.yml`
-automatically publishes GoReleaser artifacts and API/worker images on tag push;
-that path does not use this UI bundle or installer. Keep it separate until a
-reviewed release workflow builds and validates these exact signed artifacts.
+**Do not use a `v*` tag to distribute this installer yet.** The legacy
+`.github/workflows/release.yml` no longer runs on tag push or publishes; its
+manual path only builds different GoReleaser snapshots. Use
+the beta installer path in [AUTO-UPDATE.md](AUTO-UPDATE.md) until a reviewed
+release workflow builds and validates these exact signed artifacts.
 
 Before announcing it publicly, finish the gates below and test the signed
 installer on a clean Windows profile that has never run the test launcher.

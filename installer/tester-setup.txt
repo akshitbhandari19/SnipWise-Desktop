@@ -1,11 +1,19 @@
-SnipWise beta setup
+SnipWise first-draft beta
 
-SnipWise saves your clipboard history on this Windows account. You can use
-local capture and the Dashboard without signing in.
+SnipWise stores clipboard history locally on this Windows account. This
+release includes the Dashboard, Quick dock, animated island, conversions,
+folders, drag-and-drop, pixel pal, and inline shortcuts.
 
-Google Drive sync is optional. If you turn it on later in the app, save the
-24 recovery words it gives you. Those words unlock your encrypted clips on
-another PC; SnipWise cannot recover them for you.
+Inline shortcuts are enabled by default for new installations. Create an
+alias from a clip's actions, then type ;name followed by Space in a supported
+editable field. You can pause them from the tray or turn them off in Settings.
 
-After installation, launch SnipWise and open Dashboard > Settings to choose
-your theme, shortcuts, background startup, and sync preferences.
+Account sign-in, Google Drive sync, and Nearby device sharing are excluded
+from this first draft. No account is required.
+
+After installation, open Dashboard > Settings to choose your theme,
+shortcuts, retention, and background startup preferences.
+
+Later updates download in the background, verify a signed update manifest,
+and offer Install update or Later. This beta installer is not yet signed
+with a Windows publisher certificate, so Windows may show a warning.

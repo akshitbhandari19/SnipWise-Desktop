@@ -341,19 +341,18 @@ func inlineKeyboardProc(code, wparam, lparam uintptr) uintptr {
 func (h *inlineHook) worker(ready chan<- error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	initialized, _, _ := coInitializeEx.Call(0, 2) // STA; UIA never runs on the hook thread.
+	initialized, _, _ := coInitializeEx.Call(0, 0) // MTA; UIA never runs on the hook/UI thread.
 	if int32(initialized) < 0 {
 		ready <- errors.New("windows UI Automation unavailable")
 		return
 	}
 	defer coUninitialize.Call()
-	var automation uintptr
-	hr, _, _ := inlineCoCreateInstance.Call(uintptr(unsafe.Pointer(&clsidCUIAutomation)), 0, 1, uintptr(unsafe.Pointer(&iidIUIAutomation)), uintptr(unsafe.Pointer(&automation)))
-	if int32(hr) < 0 || automation == 0 {
-		ready <- errors.New("windows UI Automation unavailable")
+	automation, err := newInlineAutomation()
+	if err != nil {
+		ready <- err
 		return
 	}
-	inlineCOMRelease(automation)
+	defer inlineCOMRelease(automation)
 	ready <- nil
 	for candidate := range h.queue {
 		if h.disabled.Load() {
@@ -363,13 +362,21 @@ func (h *inlineHook) worker(ready chan<- error) {
 			h.status.Store("input_changed")
 			continue
 		}
-		if reason := inlineTargetRejection(candidate, h.excluded.Load().(map[string]bool)); reason != "" {
-			h.status.Store(reason)
-			continue
-		}
+		// Resolve locally before crossing into another app's accessibility provider.
 		clip, found, err := h.lookup(candidate.alias)
 		if err != nil || !found {
 			h.status.Store("shortcut_not_found")
+			continue
+		}
+		started := time.Now()
+		if reason := inlineTargetRejection(automation, candidate, h.excluded.Load().(map[string]bool)); reason != "" {
+			h.status.Store(reason)
+			continue
+		}
+		// Never paste seconds later even if an unusually slow provider eventually
+		// responds. Every attempt still verifies a fresh focused element.
+		if time.Since(started) > 500*time.Millisecond {
+			h.status.Store("verification_timed_out")
 			continue
 		}
 		if h.disabled.Load() || h.generation.Load() != candidate.generation || !sameInlineFocus(candidate) {
@@ -489,7 +496,7 @@ func sameInlineFocus(candidate inlineCandidate) bool {
 	return ok != 0 && info.Focus == candidate.focus
 }
 
-func inlineTargetRejection(candidate inlineCandidate, excluded map[string]bool) string {
+func inlineTargetRejection(automation uintptr, candidate inlineCandidate, excluded map[string]bool) string {
 	if !sameInlineFocus(candidate) {
 		return "focus_changed"
 	}
@@ -511,7 +518,7 @@ func inlineTargetRejection(candidate inlineCandidate, excluded map[string]bool) 
 			return "password_field"
 		} // ES_PASSWORD
 	}
-	return focusedUIAEditRejection(candidate.focus, candidate.window)
+	return focusedUIAEditRejection(automation, candidate.focus, candidate.window)
 }
 
 func defaultInputDesktop() bool {
@@ -547,8 +554,8 @@ func inlineProcessName(window uintptr) string {
 }
 
 var (
-	clsidCUIAutomation  = syscall.GUID{Data1: 0xff48dba4, Data2: 0x60ef, Data3: 0x4201, Data4: [8]byte{0xaa, 0x87, 0x54, 0x10, 0x3e, 0xef, 0x59, 0x4e}}
-	iidIUIAutomation    = syscall.GUID{Data1: 0x30cbe57d, Data2: 0xd9d0, Data3: 0x452a, Data4: [8]byte{0xab, 0x13, 0x7a, 0xc5, 0xac, 0x48, 0x25, 0xee}}
+	clsidCUIAutomation8 = syscall.GUID{Data1: 0xe22ad333, Data2: 0xb25f, Data3: 0x460c, Data4: [8]byte{0x83, 0xd0, 0x05, 0x81, 0x10, 0x73, 0x95, 0xc9}}
+	iidIUIAutomation2   = syscall.GUID{Data1: 0x34723aff, Data2: 0x0c9d, Data3: 0x49d0, Data4: [8]byte{0x98, 0x96, 0x7a, 0xb5, 0x2d, 0xf8, 0xcd, 0x8a}}
 	iidLegacyAccessible = syscall.GUID{Data1: 0x828055ad, Data2: 0x355b, Data3: 0x4435, Data4: [8]byte{0x86, 0xd5, 0x3b, 0x51, 0xc1, 0x4a, 0x9b, 0x1b}}
 	iidUIAValuePattern  = syscall.GUID{Data1: 0xa94cd8b1, Data2: 0x0844, Data3: 0x4cd6, Data4: [8]byte{0x9d, 0x2d, 0x64, 0x05, 0x37, 0xab, 0x39, 0xe9}}
 	iidUIATextPattern   = syscall.GUID{Data1: 0x32eba289, Data2: 0x3583, Data3: 0x42c9, Data4: [8]byte{0x9c, 0x59, 0x3b, 0x6d, 0x9a, 0x1e, 0x9b, 0x6a}}
@@ -747,15 +754,26 @@ func inlineScanEditorChildren(walker, parent uintptr, depth int, safePath bool, 
 	}
 }
 
-func focusedUIAEditRejection(focusWindow, foregroundWindow uintptr) string {
+// Reuse only the COM client, never a target element or a safety verdict.
+// IUIAutomation2's timeout setters are slots 61/63 in UIAutomationClient.h.
+func newInlineAutomation() (uintptr, error) {
 	var automation uintptr
-	hr, _, _ := inlineCoCreateInstance.Call(uintptr(unsafe.Pointer(&clsidCUIAutomation)), 0, 1, uintptr(unsafe.Pointer(&iidIUIAutomation)), uintptr(unsafe.Pointer(&automation)))
+	hr, _, _ := inlineCoCreateInstance.Call(uintptr(unsafe.Pointer(&clsidCUIAutomation8)), 0, 1, uintptr(unsafe.Pointer(&iidIUIAutomation2)), uintptr(unsafe.Pointer(&automation)))
 	if int32(hr) < 0 || automation == 0 {
-		return "accessibility_unavailable"
+		return 0, errors.New("windows UI Automation unavailable")
 	}
-	defer inlineCOMRelease(automation)
+	for _, slot := range []uintptr{61, 63} {
+		if hr := inlineCOMCall(comMethod(automation, slot), automation, 200); int32(hr) < 0 {
+			inlineCOMRelease(automation)
+			return 0, errors.New("windows UI Automation timeouts unavailable")
+		}
+	}
+	return automation, nil
+}
+
+func focusedUIAEditRejection(automation, focusWindow, foregroundWindow uintptr) string {
 	var focused uintptr
-	hr = inlineCOMCall(comMethod(automation, 8), automation, uintptr(unsafe.Pointer(&focused)))
+	hr := inlineCOMCall(comMethod(automation, 8), automation, uintptr(unsafe.Pointer(&focused)))
 	if int32(hr) < 0 || focused == 0 {
 		return "focused_field_unavailable"
 	}

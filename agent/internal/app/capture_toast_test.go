@@ -28,36 +28,22 @@ func (t *recordingTray) Notify(title, body string) error {
 	return nil
 }
 
-func TestCopyToastOnlyWhenAgentWindowsHidden(t *testing.T) {
-	tray := &recordingTray{}
-	a := New(Config{}, nil, tray, nil)
-
-	a.OnSnipStored(snipmodel.SnipTypeText)
-	a.OnSnipStored(snipmodel.SnipTypeText)
-	if got := len(tray.notifications); got != 2 {
-		t.Fatalf("background saves should each notify: got %d, want 2", got)
-	}
-	if got := tray.notifications[0]; got.title != "Text saved" || got.body != "Kept privately on this device" {
-		t.Fatalf("notification must be generic, got %#v", got)
-	}
-
-	a.SetWindowVisible(platform.WindowPopup, true)
-	a.OnSnipStored(snipmodel.SnipTypeText)
-	a.SetWindowVisible(platform.WindowPopup, false)
-	a.SetWindowVisible(platform.WindowMain, true)
-	a.OnSnipStored(snipmodel.SnipTypeText)
-	if got := len(tray.notifications); got != 2 {
-		t.Fatalf("visible UI should suppress OS toasts: got %d", got)
-	}
-
-	a.SetWindowVisible(platform.WindowMain, false)
-	a.OnSnipStored(snipmodel.SnipTypeText)
-	if got := len(tray.notifications); got != 3 {
-		t.Fatalf("hiding both windows should resume toasts: got %d, want 3", got)
-	}
-	a.OnRecognizedCopy()
-	if got := len(tray.notifications); got != 4 {
-		t.Fatalf("repeated guarded copy should notify: got %d, want 4", got)
+func TestCopyFeedbackHasOneDestination(t *testing.T) {
+	for _, window := range []platform.WindowKind{platform.WindowPopup, platform.WindowMain, platform.WindowIsland} {
+		for _, palVisible := range []bool{false, true} {
+			tray := &speakingTray{present: palVisible}
+			a := New(Config{}, nil, tray, nil)
+			a.SetWindowVisible(window, true)
+			a.OnSnipStored(snipmodel.SnipTypeText)
+			a.OnRecognizedCopy()
+			if palVisible {
+				if len(tray.said) != 2 || len(tray.notifications) != 0 {
+					t.Fatalf("visible Pal should be the only destination: %#v", tray)
+				}
+			} else if len(tray.notifications) != 2 || len(tray.said) != 0 {
+				t.Fatalf("hidden Pal should use only fallback notices: %#v", tray)
+			}
+		}
 	}
 }
 
@@ -103,12 +89,10 @@ func TestCompanionSpeaksEvenWhileWindowsAreOpen(t *testing.T) {
 
 	tray.present = false
 	a.OnSnipStored(snipmodel.SnipTypeText)
-	if len(tray.notifications) != 0 {
-		t.Fatal("with the pal off and a window open, no toast should appear")
+	if len(tray.notifications) != 1 || len(tray.said) != 1 {
+		t.Fatal("hiding Pal must immediately route to a single fallback notice")
 	}
-	a.SetWindowVisible(platform.WindowMain, false)
-	a.OnSnipStored(snipmodel.SnipTypeText)
-	if len(tray.notifications) != 1 {
-		t.Fatalf("with the pal off and windows hidden, the toast is the fallback, got %d", len(tray.notifications))
+	if tray.notifications[0].title != "Text saved" || tray.notifications[0].body != "Kept privately on this device" {
+		t.Fatal("fallback notice must never include copied content")
 	}
 }

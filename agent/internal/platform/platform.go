@@ -12,6 +12,7 @@ package platform
 import (
 	"context"
 	"errors"
+	"io"
 )
 
 // ErrUnsupported is returned by an implementation that cannot provide a
@@ -105,6 +106,18 @@ const (
 // DataPaths resolves private local storage in the user's login profile.
 type DataPaths interface {
 	DatabasePath() (string, error)
+}
+
+// UpdateInstaller starts a verified installer after the agent has shut down.
+type UpdateInstaller interface {
+	Launch(path string) error
+}
+
+// UpdateStore owns filesystem operations for staged installers.
+type UpdateStore interface {
+	Path(name string) (string, error)
+	Verify(path string, expectedHash []byte, size int64) bool
+	Stage(name string, source io.Reader, expectedHash []byte, size int64) (string, error)
 }
 
 // Hotkey is a system-wide keyboard shortcut.
@@ -266,4 +279,6 @@ const (
 	WindowPopup WindowKind = "popup"
 	// WindowMain is the full dashboard.
 	WindowMain WindowKind = "main"
+	// WindowIsland is the expanded notch tray, separate from the hotkey dock.
+	WindowIsland WindowKind = "island"
 )

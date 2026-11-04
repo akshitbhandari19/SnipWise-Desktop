@@ -32,6 +32,16 @@ func (Local) DatabasePath() (string, error) {
 // grow without bound. GUI-subsystem builds have no stderr, so package-level
 // slog records would be lost; routing them here keeps failures reportable.
 // It must never carry clip content, only stage names and error shapes.
+// UpdateDirectory holds downloaded installers apart from the installed app
+// and its database, inside the current login profile.
+func (Local) UpdateDirectory() (string, error) {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve user config directory: %w", err)
+	}
+	return filepath.Join(base, DataDirName, "updates"), nil
+}
+
 func (Local) DiagnosticsLog() (*os.File, error) {
 	base, err := os.UserConfigDir()
 	if err != nil {

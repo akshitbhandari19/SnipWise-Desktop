@@ -121,6 +121,20 @@ func TestPrivateBridgeReadsAndMutatesLocalLibrary(t *testing.T) {
 	if status, _ := call("/v1/library", "GET", "", "http://evil.invalid", server.Token()); status != http.StatusForbidden {
 		t.Fatalf("wrong origin: %d", status)
 	}
+	if status, _ := call("/v1/update/install", "POST", "{}", server.URL(), server.Token()); status != http.StatusConflict {
+		t.Fatalf("install without staged update: %d", status)
+	}
+	updateRequested := false
+	server.SetUpdateControls(func() string { return "0.2.2" }, func() bool { updateRequested = true; return true })
+	if status, body := call("/v1/update", "GET", "", server.URL(), server.Token()); status != http.StatusOK || !strings.Contains(body, `"version":"0.2.2"`) {
+		t.Fatalf("update status: %d %s", status, body)
+	}
+	if status, _ := call("/v1/update/install", "POST", "{}", server.URL(), "wrong"); status != http.StatusForbidden || updateRequested {
+		t.Fatalf("unauthorized update install: status=%d requested=%t", status, updateRequested)
+	}
+	if status, _ := call("/v1/update/install", "POST", "{}", server.URL(), server.Token()); status != http.StatusNoContent || !updateRequested {
+		t.Fatalf("verified update install: status=%d requested=%t", status, updateRequested)
+	}
 	if status, body := call("/v1/library", "GET", "", "", server.Token()); status != 200 || !strings.Contains(body, content) {
 		t.Fatalf("library: %d %s", status, body)
 	}

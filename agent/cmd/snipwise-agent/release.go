@@ -14,6 +14,9 @@ var (
 	releaseAPIURL             string
 	releaseGoogleClientID     string
 	releaseGoogleClientSecret string
+	releaseUpdatePublicKey    string
+	releaseUpdateFeedURL      string
+	releaseLocalOnly          string
 )
 
 const localAPIURL = "http://127.0.0.1:8080"
@@ -22,6 +25,9 @@ const localAPIURL = "http://127.0.0.1:8080"
 // release build's hosted API, then the owner-run local test API.
 func controlPlaneURL() string {
 	if releaseBuild {
+		if releaseLocalOnly == "1" {
+			return ""
+		}
 		return strings.TrimSpace(releaseAPIURL)
 	}
 	if value := strings.TrimSpace(os.Getenv("SNIPWISE_API_URL")); value != "" {

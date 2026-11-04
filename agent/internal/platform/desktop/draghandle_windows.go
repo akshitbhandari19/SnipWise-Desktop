@@ -19,7 +19,6 @@ package desktop
 
 import (
 	"image"
-	"image/color"
 	"log/slog"
 	"math"
 	"runtime"
@@ -152,29 +151,24 @@ func (h *dragHandle) close() {
 	}
 }
 
-// handleImage is almost fully transparent (alpha 1 keeps it hit-testable)
-// with the same copy-plus cue the OLE drag ghost shows once the pointer moves.
-func handleImage(width, height int, scale float64) *image.RGBA {
+// The visible copy-plus cue is static HTML. This native window only owns
+// the press for OLE drag-out; alpha 1 keeps it hit-testable without a second
+// visible cue that flashes during the browser/native pointer handoff.
+func handleImage(width, height int) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, width, height))
 	for i := 3; i < len(img.Pix); i += 4 {
 		img.Pix[i] = 1
 	}
-	s := func(v float64) float64 { return v * scale }
-	cx, cy := float64(width)-s(20), float64(height)-s(20)
-	if cx < s(13) || cy < s(13) {
-		return img
-	}
-	paint(img, func(x, y float64) float64 { return math.Hypot(x-cx, y-cy) - s(12) }, color.NRGBA{0x18, 0xA8, 0x65, 0xF5}, true)
-	paint(img, func(x, y float64) float64 {
-		return roundedRectDistance(x, y, cx-s(1.4), cy-s(6), cx+s(1.4), cy+s(6), s(1.4))
-	}, color.NRGBA{0xFF, 0xFF, 0xFF, 0xFF}, true)
-	paint(img, func(x, y float64) float64 {
-		return roundedRectDistance(x, y, cx-s(6), cy-s(1.4), cx+s(6), cy+s(1.4), s(1.4))
-	}, color.NRGBA{0xFF, 0xFF, 0xFF, 0xFF}, true)
 	return img
 }
 
 func (h *dragHandle) place(hwnd uintptr, placement handlePlacement) {
+	// Do not repaint/reset tracking for an unchanged hover, or move the
+	// source out from under a press already in progress.
+	visible, _, _ := isWindowVisibleProc.Call(hwnd)
+	if h.pressed || (h.current == placement && visible != 0) {
+		return
+	}
 	h.current = placement
 	h.pressed = false
 	b := placement.bounds
@@ -183,12 +177,7 @@ func (h *dragHandle) place(hwnd uintptr, placement handlePlacement) {
 		showWindow.Call(hwnd, swHide)
 		return
 	}
-	dpi, _, _ := getDpiForWindow.Call(placement.owner)
-	scale := 1.0
-	if dpi > 0 {
-		scale = float64(dpi) / 96
-	}
-	presentLayered(hwnd, handleImage(width, height, scale), b.Left, b.Top, 255)
+	presentLayered(hwnd, handleImage(width, height), b.Left, b.Top, 255)
 	// Topmost like the dock: an owned window of a topmost owner can otherwise
 	// land beneath it, and the press would fall through to the page. The
 	// handle only shows under the pointer over a visible card.
@@ -314,9 +303,9 @@ func (h *Host) ShowDragHandle(surface, id string, x, y, width, height float64) e
 	handle := h.handle
 	var hwnd uintptr
 	switch surface {
-	case "shelf":
-		if h.view != nil {
-			hwnd = uintptr(h.view.Window())
+	case "shelf", "island":
+		if h.island != nil && h.island.view != nil {
+			hwnd = uintptr(h.island.view.Window())
 		}
 	case "dashboard":
 		if h.dashboard != nil {

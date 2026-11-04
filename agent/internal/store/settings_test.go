@@ -59,3 +59,30 @@ func TestSettingsPersistAndCleanupPreservesSavedClips(t *testing.T) {
 		t.Fatal("invalid theme accepted")
 	}
 }
+
+func TestNewInstallEnablesInlineButPreservesExplicitOff(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "defaults.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	settings, err := s.GetSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !settings.InlineEnabled {
+		t.Fatal("new installation must enable inline shortcuts")
+	}
+	settings.InlineEnabled = false
+	if err = s.SaveSettings(ctx, settings); err != nil {
+		t.Fatal(err)
+	}
+	settings, err = s.GetSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.InlineEnabled {
+		t.Fatal("explicitly disabled setting was overridden")
+	}
+}

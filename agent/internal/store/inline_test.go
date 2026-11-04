@@ -21,8 +21,8 @@ func TestInlineShortcutsStayLocalAndFollowLiveClips(t *testing.T) {
 	}
 	defer s.Close()
 	settings, err := s.GetSettings(ctx)
-	if err != nil || settings.InlineEnabled {
-		t.Fatalf("inline should start off: %+v %v", settings, err)
+	if err != nil || !settings.InlineEnabled {
+		t.Fatalf("inline should start on: %+v %v", settings, err)
 	}
 	now := time.Now().UTC()
 	first := snipmodel.Snip{ID: uuid.New(), Type: snipmodel.SnipTypeText, Title: "Greeting", Content: "Hello there", ContentHash: "sha256:greeting", CreatedAt: now, UpdatedAt: now}

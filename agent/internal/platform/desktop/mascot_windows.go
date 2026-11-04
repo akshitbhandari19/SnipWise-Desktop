@@ -121,25 +121,27 @@ type pixelPal struct {
 	onHide       func()
 
 	// Fields below are touched only by the pal's message-loop thread.
-	pressed    bool
-	dragging   bool
-	press      point
-	last       point
-	dragTheta  float64
-	hopAt      time.Time
-	swingAt    time.Time
-	swingAmp   float64
-	sayAt      time.Time
-	said       notice
-	bubbleImg  *image.RGBA
-	scaled     *image.RGBA
-	scaledFor  int
-	spriteRect rect // the character's last on-screen bounds, for the bubble
-	emote      palEmote
-	emoteAt    time.Time
-	sleeping   bool
-	sleepAt    time.Time
-	lastActive time.Time
+	pressed     bool
+	dragging    bool
+	press       point
+	last        point
+	dragTheta   float64
+	hopAt       time.Time
+	swingAt     time.Time
+	swingAmp    float64
+	sayAt       time.Time
+	said        notice
+	bubbleImg   *image.RGBA
+	bubbleScale float64
+	bubbleTail  bubbleTail
+	scaled      *image.RGBA
+	scaledFor   int
+	spriteRect  rect // the character's last on-screen bounds, for the bubble
+	emote       palEmote
+	emoteAt     time.Time
+	sleeping    bool
+	sleepAt     time.Time
+	lastActive  time.Time
 }
 
 const (
@@ -233,13 +235,7 @@ func (p *pixelPal) close() {
 		postMessageW.Call(hwnd, wmClose, 0, 0)
 	}
 }
-func (p *pixelPal) react() {
-	if hwnd := p.hwnd.Load(); hwnd != 0 {
-		postMessageW.Call(hwnd, wmPalReact, 0, 0)
-	}
-}
 
-// say shows a content-free notice in the pal's speech bubble.
 func (p *pixelPal) say(n notice) bool {
 	hwnd := p.hwnd.Load()
 	if hwnd == 0 || !p.visible.Load() {
@@ -561,7 +557,10 @@ func pixelPalWindowProc(hwnd uintptr, msg uint32, wparam, lparam uintptr) uintpt
 				if p.onRight() {
 					tail = tailRight
 				}
-				p.bubbleImg = renderNotice(*n, scale, tail)
+				if p.bubbleImg == nil || p.said != *n || p.bubbleScale != scale || p.bubbleTail != tail {
+					p.bubbleImg = renderNotice(*n, scale, tail)
+					p.bubbleScale, p.bubbleTail = scale, tail
+				}
 				p.said, p.sayAt = *n, time.Now()
 				mood := emoteSparkle
 				if strings.HasPrefix(n.Title, "Already") {
@@ -569,6 +568,7 @@ func pixelPalWindowProc(hwnd uintptr, msg uint32, wparam, lparam uintptr) uintpt
 				}
 				p.express(hwnd, mood)
 				p.bounce(hwnd, 0.22)
+				p.drawBubble(time.Now())
 			}
 			return 0
 		case wmTimer:

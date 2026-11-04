@@ -29,7 +29,7 @@ type Settings struct {
 }
 
 func DefaultSettings() Settings {
-	return Settings{Theme: "system", Shortcut: "auto", Retention: "never", StartAtLogin: true, MascotEnabled: true, MascotCorner: "bottom-right", SyncMode: "manual", SoundEnabled: true, PasteOnPick: true}
+	return Settings{Theme: "system", Shortcut: "auto", Retention: "never", StartAtLogin: true, MascotEnabled: true, MascotCorner: "bottom-right", SyncMode: "manual", SoundEnabled: true, PasteOnPick: true, InlineEnabled: true}
 }
 
 func (settings Settings) Validate() error {

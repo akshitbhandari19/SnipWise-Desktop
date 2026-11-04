@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image/png"
@@ -27,6 +28,8 @@ import (
 	"github.com/snipwise/agent/internal/account"
 	"github.com/snipwise/agent/internal/cloud"
 	"github.com/snipwise/agent/internal/driveauth"
+	"github.com/snipwise/agent/internal/nearby"
+	nearbyplatform "github.com/snipwise/agent/internal/platform/nearby"
 	"github.com/snipwise/agent/internal/store"
 	localv1 "github.com/snipwise/gen/go/snipwise/local/v1"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -41,43 +44,48 @@ type ImageWriter func(context.Context, []byte) error
 type TextWriter func(context.Context, string) error
 
 type Server struct {
-	store            *store.Store
-	account          *account.Client
-	drive            *driveauth.Connector
-	googleMu         sync.Mutex
-	googlePending    *driveauth.Authorization // consent awaiting recovery words
-	googlePendingAt  time.Time
-	cloud            *cloud.Engine
-	restorer         Restorer
-	webRoot          string
-	hide             func()
-	openDashboard    func()
-	openConversion   func(string)
-	imageWriter      ImageWriter
-	textWriter       TextWriter
-	openShelf        func()
-	dockDragStart    func()
-	dockDragMove     func()
-	dockDragEnd      func()
-	dockPlace        func(string)
-	beginSnipDrag    func(uuid.UUID, string) error
-	showDragHandle   func(surface, id string, x, y, width, height float64) error
-	hideDragHandle   func()
-	pasteIntoApp     func() error
-	dashboardAction  func(string)
-	conversionAction func(string)
-	setShortcut      func(string) (string, error)
-	activeShortcut   func() string
-	setStartup       func(bool) error
-	setMascot        func(bool, string)
-	setSound         func(bool)
-	setInline        func(bool, string) error
-	inlineStatus     func() any
-	settingsMu       sync.Mutex
-	http             *http.Server
-	listener         net.Listener
-	token            string
-	baseURL          string
+	store                *store.Store
+	nearby               *nearby.Manager
+	account              *account.Client
+	drive                *driveauth.Connector
+	googleMu             sync.Mutex
+	googlePending        *driveauth.Authorization // consent awaiting recovery words
+	googlePendingAt      time.Time
+	cloud                *cloud.Engine
+	restorer             Restorer
+	webRoot              string
+	hide                 func()
+	openDashboard        func()
+	openConversion       func(string)
+	openIslandConversion func(string)
+	imageWriter          ImageWriter
+	textWriter           TextWriter
+	openShelf            func()
+	dockDragStart        func()
+	dockDragMove         func()
+	dockDragEnd          func()
+	dockPlace            func(string)
+	beginSnipDrag        func(uuid.UUID, string) error
+	showDragHandle       func(surface, id string, x, y, width, height float64) error
+	hideDragHandle       func()
+	pasteIntoApp         func() error
+	dashboardAction      func(string)
+	conversionAction     func(string)
+	islandAction         func(string)
+	setShortcut          func(string) (string, error)
+	activeShortcut       func() string
+	setStartup           func(bool) error
+	setMascot            func(bool, string)
+	setSound             func(bool)
+	setInline            func(bool, string) error
+	inlineStatus         func() any
+	updateStatus         func() string
+	installUpdate        func() bool
+	settingsMu           sync.Mutex
+	http                 *http.Server
+	listener             net.Listener
+	token                string
+	baseURL              string
 }
 
 func New(localStore *store.Store, restorer Restorer, webRoot string, hide func()) (*Server, error) {
@@ -91,7 +99,7 @@ func New(localStore *store.Store, restorer Restorer, webRoot string, hide func()
 	if _, err := rand.Read(secret); err != nil {
 		return nil, err
 	}
-	return &Server{store: localStore, restorer: restorer, webRoot: webRoot, hide: hide, token: hex.EncodeToString(secret)}, nil
+	return &Server{nearby: nearby.New(nearbyplatform.LAN{}, localStore), store: localStore, restorer: restorer, webRoot: webRoot, hide: hide, token: hex.EncodeToString(secret)}, nil
 }
 
 func (s *Server) Start() error {
@@ -113,6 +121,7 @@ func (s *Server) Start() error {
 func (s *Server) URL() string                                  { return s.baseURL }
 func (s *Server) Token() string                                { return s.token }
 func (s *Server) SetOpenDashboard(fn func())                   { s.openDashboard = fn }
+func (s *Server) SetOpenIslandConversion(fn func(string))      { s.openIslandConversion = fn }
 func (s *Server) SetOpenConversion(fn func(string))            { s.openConversion = fn }
 func (s *Server) SetImageWriter(fn ImageWriter)                { s.imageWriter = fn }
 func (s *Server) SetTextWriter(fn TextWriter)                  { s.textWriter = fn }
@@ -130,6 +139,7 @@ func (s *Server) SetDockControls(start, move, end func(), place func(string)) {
 	s.dockDragStart, s.dockDragMove, s.dockDragEnd, s.dockPlace = start, move, end, place
 }
 func (s *Server) SetDashboardControls(action func(string))  { s.dashboardAction = action }
+func (s *Server) SetIslandControls(action func(string))     { s.islandAction = action }
 func (s *Server) SetConversionControls(action func(string)) { s.conversionAction = action }
 func (s *Server) SetSettingsControls(shortcut func(string) (string, error), active func() string, startup func(bool) error) {
 	s.setShortcut, s.activeShortcut, s.setStartup = shortcut, active, startup
@@ -138,22 +148,55 @@ func (s *Server) SetMascotControls(set func(bool, string))      { s.setMascot = 
 func (s *Server) SetSoundControl(set func(bool))                { s.setSound = set }
 func (s *Server) SetInlineControl(set func(bool, string) error) { s.setInline = set }
 func (s *Server) SetInlineStatus(get func() any)                { s.inlineStatus = get }
-func (s *Server) SetAccount(client *account.Client)             { s.account = client }
-func (s *Server) SetDrive(connector *driveauth.Connector)       { s.drive = connector }
-func (s *Server) SetCloud(engine *cloud.Engine)                 { s.cloud = engine }
+func (s *Server) SetUpdateControls(status func() string, install func() bool) {
+	s.updateStatus, s.installUpdate = status, install
+}
+func (s *Server) SetAccount(client *account.Client)       { s.account = client }
+func (s *Server) SetDrive(connector *driveauth.Connector) { s.drive = connector }
+func (s *Server) SetCloud(engine *cloud.Engine)           { s.cloud = engine }
 func (s *Server) Close(ctx context.Context) error {
+	if s.nearby != nil {
+		s.nearby.Stop()
+	}
 	if s.http == nil {
 		return nil
 	}
 	return s.http.Shutdown(ctx)
 }
 
+func (s *Server) getUpdate(w http.ResponseWriter, _ *http.Request) {
+	version := ""
+	if s.updateStatus != nil {
+		version = s.updateStatus()
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(struct {
+		Available bool   `json:"available"`
+		Version   string `json:"version"`
+	}{Available: version != "", Version: version}); err != nil {
+		slog.Warn("could not write update status", slog.Any("err", err))
+	}
+}
+
+func (s *Server) requestUpdateInstall(w http.ResponseWriter, _ *http.Request) {
+	if s.installUpdate == nil || !s.installUpdate() {
+		http.Error(w, "No verified update is ready", http.StatusConflict)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/nearby", s.auth(s.nearbyStatus))
+	mux.HandleFunc("GET /v1/nearby/peers", s.auth(s.nearbyPeers))
+	mux.HandleFunc("POST /v1/nearby/{action}", s.auth(s.nearbyAction))
 	mux.HandleFunc("GET /v1/library", s.auth(s.library))
 	mux.HandleFunc("GET /v1/settings", s.auth(s.getSettings))
 	mux.HandleFunc("GET /v1/inline-shortcuts", s.auth(s.listInlineShortcuts))
 	mux.HandleFunc("GET /v1/inline/status", s.auth(s.getInlineStatus))
+	mux.HandleFunc("GET /v1/update", s.auth(s.getUpdate))
+	mux.HandleFunc("POST /v1/update/install", s.auth(s.requestUpdateInstall))
 	mux.HandleFunc("GET /v1/account", s.auth(s.accountStatus))
 	mux.HandleFunc("POST /v1/account/recovery", s.auth(s.accountRecovery))
 	mux.HandleFunc("POST /v1/account/register", s.auth(s.accountRegister))
@@ -200,7 +243,9 @@ func (s *Server) handler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		if s.openConversion != nil {
+		if r.URL.Query().Get("surface") == "island" && s.openIslandConversion != nil {
+			s.openIslandConversion(id.String())
+		} else if s.openConversion != nil {
 			s.openConversion(id.String())
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -230,6 +275,18 @@ func (s *Server) handler() http.Handler {
 		case "top", "bottom":
 			if s.dockPlace != nil {
 				s.dockPlace(r.PathValue("action"))
+			}
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	mux.HandleFunc("POST /v1/island/{action}", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		switch r.PathValue("action") {
+		case "ready", "open", "close", "preview", "compact", "motion-off", "motion-on":
+			if s.islandAction != nil {
+				s.islandAction(r.PathValue("action"))
 			}
 		default:
 			http.NotFound(w, r)
@@ -438,7 +495,7 @@ func (s *Server) snipDrag(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	surface := r.URL.Query().Get("surface")
-	if surface != "shelf" && surface != "dashboard" {
+	if surface != "shelf" && surface != "dashboard" && surface != "island" {
 		http.Error(w, "invalid drag surface", http.StatusBadRequest)
 		return
 	}

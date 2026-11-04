@@ -172,7 +172,7 @@ func (t *captureToast) close() {
 }
 
 // begin lays the toast out on the monitor the user is working on: bottom
-// center of its work area, above the taskbar.
+// center of its work area.
 func (t *captureToast) begin(hwnd uintptr, n notice) {
 	foreground, _, _ := getForegroundWindow.Call()
 	var at point
@@ -189,7 +189,7 @@ func (t *captureToast) begin(hwnd uintptr, n notice) {
 	}
 	size := t.image.Bounds()
 	t.x = work.Left + (work.Right-work.Left-int32(size.Dx()))/2
-	t.y = work.Bottom - int32(size.Dy()) - int32(10*scale)
+	t.y = work.Top + (work.Bottom-work.Top-int32(size.Dy()))/2
 	t.lift = 10 * scale
 	// A repeat while visible keeps the toast up instead of replaying the rise.
 	if visible, _, _ := isWindowVisibleProc.Call(hwnd); visible != 0 && time.Since(t.started) < toastIn+toastHold {

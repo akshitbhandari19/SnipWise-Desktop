@@ -19,6 +19,7 @@ func (*Host) SetMenu([]platform.MenuItem) error                { return nil }
 func (*Host) OnMenuItem(string, func()) error                  { return nil }
 func (*Host) Notify(string, string) error                      { return platform.ErrUnsupported }
 func (h *Host) Quit() <-chan struct{}                          { return h.quit }
+func (*Host) RequestQuit()                                     {}
 func (*Host) HideWindow()                                      {}
 func (*Host) NotifyCapture()                                   {}
 func (*Host) NotifyLibraryChanged()                            {}
@@ -55,3 +56,7 @@ func (*Host) InlineStatus() InlineStatus                             { return In
 func (*Host) SetShortcut(string) (string, error)                     { return "Unavailable", platform.ErrUnsupported }
 func (*Host) ConversionAction(string)                                {}
 func (*Host) Run(ctx context.Context, _, _ string) error             { <-ctx.Done(); return ctx.Err() }
+
+func (*Host) IslandAction(string) {}
+
+func (*Host) OpenIslandConversion(string) {}

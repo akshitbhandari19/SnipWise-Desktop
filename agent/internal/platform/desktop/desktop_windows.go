@@ -47,7 +47,6 @@ var (
 	getDpiForWindow    = user32.NewProc("GetDpiForWindow")
 	releaseCapture     = user32.NewProc("ReleaseCapture")
 	isIconic           = user32.NewProc("IsIconic")
-	createRoundRectRgn = syscall.NewLazyDLL("gdi32.dll").NewProc("CreateRoundRectRgn")
 	setWindowRgn       = user32.NewProc("SetWindowRgn")
 	registerHotKey     = user32.NewProc("RegisterHotKey")
 	unregisterHotKey   = user32.NewProc("UnregisterHotKey")
@@ -137,10 +136,7 @@ type snipDragRequest struct {
 // Host contains all Windows UI calls; the agent and IPC bridge see only methods.
 type Host struct {
 	mu                 sync.Mutex
-	view               webview.WebView // dock, always resident for the hotkey path
 	dashboard          webview.WebView // independent maximized window
-	dockExpanded       bool
-	dockRestore        rect
 	dashboardOpening   bool
 	dashboardExpanded  bool
 	dashboardRestore   rect
@@ -158,11 +154,10 @@ type Host struct {
 	hotkeyChanges      chan hotkeyRequest
 	visible            atomic.Bool
 	quitting           atomic.Bool
-	dockWndProc        uintptr
-	dockCallback       uintptr
 	dashboardWndProc   uintptr
 	dashboardCallback  uintptr
 	toast              *captureToast
+	island             *activityIsland
 	mascot             *pixelPal
 	handle             *dragHandle
 	inline             *inlineHook
@@ -240,6 +235,10 @@ func New(onVisible func(platform.WindowKind, bool)) *Host {
 	return h
 }
 func (h *Host) Quit() <-chan struct{} { return h.quit }
+func (h *Host) RequestQuit() {
+	h.quitOnce.Do(func() { close(h.quit) })
+	h.closeWindow()
+}
 func (h *Host) Shortcut() string {
 	if value, ok := h.hotkeyName.Load().(string); ok {
 		return value
@@ -351,8 +350,9 @@ func (h *Host) Show(ctx context.Context) error {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 		menu := systray.NewMenu()
-		menu.Add("Open dock", h.ShowShelf)
+		menu.Add("Open tray", h.ShowShelf)
 		menu.Add("Open dashboard", h.OpenDashboard)
+		menu.Add("Show / hide activity island", h.toggleIsland)
 		menu.Add("Show / hide pixel pal", h.toggleMascot)
 		menu.AddSeparator()
 		menu.Add("Pause inline shortcuts", func() {
@@ -361,7 +361,7 @@ func (h *Host) Show(ctx context.Context) error {
 			}
 		})
 		menu.AddSeparator()
-		menu.Add("Quit SnipWise", func() { h.quitOnce.Do(func() { close(h.quit) }); h.closeWindow() })
+		menu.Add("Quit SnipWise", h.RequestQuit)
 		tray := systray.New().SetIcon(trayIcon()).SetTooltip("SnipWise · private clipboard").SetMenu(menu).OnClick(h.ShowShelf).Show()
 		h.mu.Lock()
 		h.tray = tray
@@ -392,6 +392,8 @@ func (h *Host) Hide() error {
 	h.tray = nil
 	toast := h.toast
 	h.toast = nil
+	island := h.island
+	h.island = nil
 	if h.handle != nil {
 		h.handle.close()
 		h.handle = nil
@@ -403,6 +405,9 @@ func (h *Host) Hide() error {
 	pal := h.mascot
 	h.mascot = nil
 	h.mu.Unlock()
+	if island != nil {
+		island.close()
+	}
 	if toast != nil {
 		toast.close()
 	}
@@ -435,7 +440,7 @@ func (h *Host) OnMenuItem(id string, fn func()) error {
 	return nil
 }
 
-// Notify shows the bottom toast; the pal speaks through Say instead.
+// Notify shows the centered fallback; the pal speaks through Say instead.
 func (h *Host) Notify(title, body string) error {
 	h.mu.Lock()
 	toast := h.toast
@@ -461,9 +466,12 @@ func (h *Host) Emit(surface, name string, detail any) {
 	}
 	script := "window.dispatchEvent(new CustomEvent(" + strconv.Quote(name) + ", { detail: " + string(encoded) + " }))"
 	run := func(view webview.WebView) { view.Eval(script) }
-	if surface == "dashboard" {
+	switch surface {
+	case "dashboard":
 		h.dispatchDashboard(run)
-	} else {
+	case "island":
+		h.dispatchIsland(run)
+	default:
 		h.dispatch(run)
 	}
 }
@@ -487,96 +495,52 @@ func (h *Host) Say(title, body string) bool {
 func (h *Host) SetSoundEnabled(enabled bool) { h.soundEnabled.Store(enabled) }
 
 func (h *Host) Run(ctx context.Context, url, token string) error {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	h.url = url
-	h.token = token
-	const heightDip = 326
-	view := webview.NewWithOptions(webview.WebViewOptions{AutoFocus: true, WindowOptions: webview.WindowOptions{Title: "SnipWise", Width: uint(dockWidth()), Height: heightDip, Center: true}})
-	if view == nil {
-		return errors.New("desktop: WebView2 could not start; install the WebView2 runtime")
-	}
-	dpi, _, _ := getDpiForWindow.Call(uintptr(view.Window()))
-	if dpi == 0 {
-		dpi = 96
-	}
-	width := dockWidth() * int(dpi) / 96
-	height := heightDip * int(dpi) / 96
-	screenWidth, _, _ := getSystemMetrics.Call(smCXScreen)
-	width = min(width, max(280, int(screenWidth)-24))
-	styleDock(uintptr(view.Window()), width, height)
-	setWindowIcon(uintptr(view.Window()))
-	if h.startHidden {
-		showWindow.Call(uintptr(view.Window()), swHide)
-	}
-	// A native close (for example Alt+F4) hides the dock. Only Quit destroys
-	// its window and ends the message loop that owns the global hotkey.
-	h.dockCallback = syscall.NewCallback(h.dockWindowProc)
-	h.dockWndProc, _, _ = setWindowLongPtr.Call(uintptr(view.Window()), gwlpWndProc, h.dockCallback)
 	h.mu.Lock()
-	h.view = view
+	h.url, h.token = url, token
 	h.mu.Unlock()
-	defer func() { h.mu.Lock(); h.view = nil; h.mu.Unlock() }()
 	stopHotkey := make(chan struct{})
 	hotkeyReady := make(chan string, 1)
 	go h.listenHotkey(stopHotkey, hotkeyReady)
-	shortcut := <-hotkeyReady
-	view.Init("window.__SNIPWISE__={token:" + strconv.Quote(token) + ",shortcut:" + strconv.Quote(shortcut) + "};")
-	view.Navigate(url + "/?surface=shelf")
-	h.visible.Store(!h.startHidden)
-	if h.onVisible != nil {
-		h.onVisible(platform.WindowPopup, !h.startHidden)
+	<-hotkeyReady
+	defer func() {
+		close(stopHotkey)
+		if thread := h.hotkeyThread.Load(); thread != 0 {
+			postThreadMessage.Call(uintptr(thread), wmQuit, 0, 0)
+		}
+	}()
+	// The island owns the only clipboard WebView. Its visibility/lifetime must
+	// not own the agent lifetime: hiding it cannot unregister the global hotkey.
+	h.mu.Lock()
+	h.island = newActivityIsland(h, url, token)
+	failed := h.island.view == nil
+	h.mu.Unlock()
+	if failed {
+		return errors.New("desktop: WebView2 could not start; install the WebView2 runtime")
 	}
-	go func() { <-ctx.Done(); h.closeWindow() }()
-	view.Run()
-	close(stopHotkey)
-	thread := h.hotkeyThread.Load()
-	if thread != 0 {
-		postThreadMessage.Call(uintptr(thread), wmQuit, 0, 0)
+	if !h.startHidden {
+		h.ShowShelf()
 	}
-	if h.onVisible != nil {
-		h.onVisible(platform.WindowPopup, false)
+	select {
+	case <-ctx.Done():
+	case <-h.quit:
 	}
-	h.visible.Store(false)
+	h.closeWindow()
 	return nil
 }
 
-func (h *Host) dispatch(fn func(webview.WebView)) {
-	h.mu.Lock()
-	view := h.view
-	h.mu.Unlock()
-	if view != nil {
-		view.Dispatch(func() { fn(view) })
-	}
-}
+// Legacy shelf bridge calls all address the one island window.
+func (h *Host) dispatch(fn func(webview.WebView)) { h.dispatchIsland(fn) }
+
 func (h *Host) closeWindow() {
 	h.quitting.Store(true)
-	h.dispatch(func(view webview.WebView) { view.Destroy() })
 	h.dispatchDashboard(func(view webview.WebView) { view.Destroy() })
-}
-
-func (h *Host) dockWindowProc(hwnd uintptr, msg uint32, wparam, lparam uintptr) uintptr {
-	if msg == wmSnipDrag {
-		h.runQueuedSnipDrag(hwnd, uint64(wparam))
-		return 0
+	h.mu.Lock()
+	island := h.island
+	h.island = nil
+	h.mu.Unlock()
+	if island != nil {
+		island.close()
 	}
-	if msg == wmClose && !h.quitting.Load() {
-		if h.view != nil {
-			h.restoreDock(h.view)
-		}
-		showWindow.Call(hwnd, swHide)
-		h.visible.Store(false)
-		if h.onVisible != nil {
-			h.onVisible(platform.WindowPopup, false)
-		}
-		return 0
-	}
-	if h.dockWndProc == 0 {
-		result, _, _ := defWindowProcW.Call(hwnd, uintptr(msg), wparam, lparam)
-		return result
-	}
-	result, _, _ := callWindowProcW.Call(h.dockWndProc, hwnd, uintptr(msg), wparam, lparam)
-	return result
 }
 
 // Windows can minimize or restore the Dashboard from the taskbar without
@@ -609,29 +573,12 @@ func (h *Host) dashboardWindowProc(hwnd uintptr, msg uint32, wparam, lparam uint
 	return result
 }
 
-func (h *Host) HideWindow() {
-	h.dispatch(func(view webview.WebView) {
-		h.restoreDock(view)
-		showWindow.Call(uintptr(view.Window()), swHide)
-		h.visible.Store(false)
-		if h.onVisible != nil {
-			h.onVisible(platform.WindowPopup, false)
-		}
-	})
-}
+func (h *Host) HideWindow() { h.IslandAction("close") }
+
 func (h *Host) NotifyCapture() {
-	h.mu.Lock()
-	pal := h.mascot
-	h.mu.Unlock()
-	if pal != nil {
-		pal.react()
-	}
-	h.dispatch(func(view webview.WebView) {
-		view.Eval("window.dispatchEvent(new Event('snipwise-captured'))")
-	})
-	h.dispatchDashboard(func(view webview.WebView) {
-		view.Eval("window.dispatchEvent(new Event('snipwise-captured'))")
-	})
+	// Feedback is exclusively Pal speech OR the fallback notice. Refreshing
+	// cards must not also bounce Pal or reveal a second Saved indicator.
+	h.NotifyLibraryChanged()
 }
 
 func (h *Host) NotifyLibraryChanged() {
@@ -678,8 +625,10 @@ func (h *Host) BeginSnipDrag(payload platform.DragPayload, surface string) error
 	h.mu.Lock()
 	var view webview.WebView
 	switch surface {
-	case "shelf":
-		view = h.view
+	case "shelf", "island":
+		if h.island != nil {
+			view = h.island.view
+		}
 	case "dashboard":
 		view = h.dashboard
 	}
@@ -806,16 +755,17 @@ func (h *Host) DashboardAction(action string) {
 	})
 }
 func (h *Host) ShowShelf() {
-	h.rememberPasteTarget()
-	h.dispatch(func(view webview.WebView) {
-		showWindow.Call(uintptr(view.Window()), swShow)
-		foregroundWindow.Call(uintptr(view.Window()))
-		h.visible.Store(true)
-		if h.onVisible != nil {
-			h.onVisible(platform.WindowPopup, true)
-		}
-	})
+	h.mu.Lock()
+	if !h.quitting.Load() && h.url != "" && (h.island == nil || h.island.closed.Load()) {
+		h.island = newActivityIsland(h, h.url, h.token)
+	}
+	island := h.island
+	h.mu.Unlock()
+	if island != nil {
+		island.command("open")
+	}
 }
+
 func (h *Host) dispatchDashboard(fn func(webview.WebView)) {
 	h.mu.Lock()
 	view := h.dashboard
@@ -826,7 +776,7 @@ func (h *Host) dispatchDashboard(fn func(webview.WebView)) {
 }
 
 // OpenDashboard owns a second UI thread and message loop. Closing the normal
-// dashboard window cannot destroy the resident, hotkey-ready dock.
+// dashboard window cannot destroy the resident, hotkey-ready island.
 func (h *Host) OpenDashboard() { h.openDashboard(false) }
 
 func (h *Host) OpenDashboardSettings() { h.openDashboard(true) }
@@ -925,43 +875,8 @@ func (h *Host) expandDashboard(hwnd uintptr) {
 	h.dashboardExpanded = true
 }
 
-// OpenConversion expands the resident dock on its current monitor, preserving
-// its exact original rectangle for restoration. No new WebView is created.
-func (h *Host) OpenConversion(id string) {
-	h.dispatch(func(view webview.WebView) {
-		hwnd := uintptr(view.Window())
-		if !h.dockExpanded {
-			if ok, _, _ := getWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&h.dockRestore))); ok == 0 {
-				return
-			}
-			monitor, _, _ := monitorFromWindow.Call(hwnd, 2)
-			info := monitorInfo{Size: uint32(unsafe.Sizeof(monitorInfo{}))}
-			if monitor == 0 {
-				return
-			}
-			if ok, _, _ := getMonitorInfoW.Call(monitor, uintptr(unsafe.Pointer(&info))); ok == 0 {
-				return
-			}
-			width, height := int32(900), int32(575)
-			dpi, _, _ := getDpiForWindow.Call(hwnd)
-			if dpi != 0 {
-				width = width * int32(dpi) / 96
-				height = height * int32(dpi) / 96
-			}
-			width = min(width, info.Work.Right-info.Work.Left-16)
-			height = min(height, info.Work.Bottom-info.Work.Top-16)
-			if width < 300 || height < 260 {
-				return
-			}
-			x, y := expandedDockPosition(h.dockRestore, info.Work, width, height)
-			setWindowPos.Call(hwnd, hwndTopmost, uintptr(x), uintptr(y), uintptr(width), uintptr(height), swpNoActivate|swpShowWindow)
-			setDockRegion(hwnd, int(width), int(height))
-			h.dockExpanded = true
-		}
-		view.Eval("window.dispatchEvent(new CustomEvent('snipwise-open-conversion',{detail:" + strconv.Quote(id) + "}))")
-		foregroundWindow.Call(hwnd)
-	})
-}
+// OpenConversion expands the one resident island for the shared converter UI.
+func (h *Host) OpenConversion(id string) { h.OpenIslandConversion(id) }
 
 func expandedDockPosition(original, work rect, width, height int32) (int32, int32) {
 	x := original.Left + (original.Right-original.Left-width)/2
@@ -974,28 +889,9 @@ func expandedDockPosition(original, work rect, width, height int32) (int32, int3
 	return x, y
 }
 
-func (h *Host) restoreDock(view webview.WebView) {
-	if !h.dockExpanded {
-		return
-	}
-	bounds := h.dockRestore
-	hwnd := uintptr(view.Window())
-	setWindowPos.Call(hwnd, hwndTopmost, uintptr(bounds.Left), uintptr(bounds.Top), uintptr(bounds.Right-bounds.Left), uintptr(bounds.Bottom-bounds.Top), swpNoActivate)
-	setDockRegion(hwnd, int(bounds.Right-bounds.Left), int(bounds.Bottom-bounds.Top))
-	h.dockExpanded = false
-	view.Eval("window.dispatchEvent(new Event('snipwise-close-conversion'))")
-}
-
 func (h *Host) ConversionAction(action string) {
 	if action == "close" {
-		h.dispatch(h.restoreDock)
-	}
-}
-
-func setDockRegion(hwnd uintptr, width, height int) {
-	region, _, _ := createRoundRectRgn.Call(0, 0, uintptr(width+1), uintptr(height+1), 28, 28)
-	if region != 0 {
-		setWindowRgn.Call(hwnd, region, 1)
+		h.IslandAction("compact")
 	}
 }
 
@@ -1005,35 +901,13 @@ func styleDashboard(hwnd uintptr) {
 	setWindowLongPtr.Call(hwnd, gwlExStyle, exStyle&^wsExTool|wsExAppWindow)
 	setWindowPos.Call(hwnd, 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoZOrder|swpFrameChanged)
 }
+
 func (h *Host) ToggleShelf() {
 	if h.visible.Load() {
 		h.HideWindow()
 		return
 	}
 	h.ShowShelf()
-}
-
-// styleDock removes Windows chrome and keeps a stable, compact shelf at the
-// primary screen's top edge. The region clips the actual native window to the
-// same rounded shape as the React surface, including its corner pixels.
-func styleDock(hwnd uintptr, width, height int) {
-	setWindowLongPtr.Call(hwnd, gwlStyle, wsPopup)
-	setWindowLongPtr.Call(hwnd, gwlExStyle, wsExTool)
-	screenWidth, _, _ := getSystemMetrics.Call(smCXScreen)
-	x := (int(screenWidth) - width) / 2
-	setWindowPos.Call(hwnd, hwndTopmost, uintptr(x), 8, uintptr(width), uintptr(height), swpFrameChanged|swpShowWindow)
-	setDockRegion(hwnd, width, height)
-}
-
-func dockWidth() int {
-	screenWidth, _, _ := getSystemMetrics.Call(smCXScreen)
-	if screenWidth <= 0 {
-		return 760
-	}
-	if int(screenWidth) < 784 {
-		return max(280, int(screenWidth)-24)
-	}
-	return 760
 }
 
 func (h *Host) listenHotkey(stop <-chan struct{}, ready chan<- string) {
@@ -1118,7 +992,7 @@ func parseShortcut(value string) (shortcutChord, bool) {
 func registerShortcut(preferred string, currentID uintptr, currentName string) (uintptr, string, error) {
 	requested := []string{preferred}
 	if preferred == "" || preferred == "auto" {
-		requested = []string{"Win+V", "Ctrl+Shift+V"}
+		requested = []string{"Ctrl+Shift+V", "Win+V"}
 	}
 	for _, name := range requested {
 		chord, valid := parseShortcut(name)
@@ -1143,4 +1017,39 @@ func registerShortcut(preferred string, currentID uintptr, currentName string) (
 		return currentID, currentName, errors.New("this shortcut is already used by Windows or another app")
 	}
 	return 0, "Tray only", errors.New("no global shortcut is available")
+}
+
+// toggleIsland is a session toggle available even when the dock is hidden.
+func (h *Host) toggleIsland() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.island != nil {
+		h.island.close()
+		h.island = nil
+	} else if !h.quitting.Load() && h.url != "" {
+		h.island = newActivityIsland(h, h.url, h.token)
+	}
+}
+
+// IslandAction dispatches local UI controls to the dedicated notch thread.
+func (h *Host) IslandAction(action string) {
+	h.mu.Lock()
+	island := h.island
+	h.mu.Unlock()
+	if island != nil {
+		island.command(action)
+	}
+}
+
+func (h *Host) dispatchIsland(fn func(webview.WebView)) {
+	h.mu.Lock()
+	island := h.island
+	h.mu.Unlock()
+	if island != nil && island.view != nil && !island.closed.Load() {
+		island.view.Dispatch(func() { fn(island.view) })
+	}
+}
+func (h *Host) OpenIslandConversion(id string) {
+	h.IslandAction("preview")
+	h.Emit("island", "snipwise-open-conversion", id)
 }

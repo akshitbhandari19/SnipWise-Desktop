@@ -85,6 +85,9 @@ export async function runSync(scope: SyncScope = {}): Promise<SyncResult> {
 }
 export interface SyncStatus { lastSyncAt: string; lastError: string; pending: number; running: boolean }
 export async function syncStatus(): Promise<SyncStatus> { return (await (await request("/v1/sync/status")).json()) as SyncStatus; }
+export interface UpdateStatus { available: boolean; version: string }
+export async function updateStatus(): Promise<UpdateStatus> { return (await (await request("/v1/update")).json()) as UpdateStatus; }
+export async function installUpdate(): Promise<void> { await request("/v1/update/install", {}); }
 export interface SyncRun {
   id: number;
   finishedAt: string;
@@ -268,6 +271,7 @@ export async function copyText(value: string): Promise<void> {
 
 /** Copies a clip and, when paste-on-pick is on, pastes it into the app the dock was opened from. */
 export async function pasteSnip(id: string): Promise<boolean> {
+  if (new URLSearchParams(location.search).get("surface") === "island") await islandAction("close");
   return ((await (await request(`/v1/snips/${encodeURIComponent(id)}/paste`, {})).json()) as { pasted: boolean }).pasted;
 }
 
@@ -279,15 +283,28 @@ export async function trashSnip(id: string): Promise<void> {
 // the same copy ghost for text and images, and carry images as real files.
 export function showDragHandle(id: string, surface: "shelf" | "dashboard", element: HTMLElement): void {
   const box = element.getBoundingClientRect();
-  void request("/v1/drag-handle", { surface, id, x: box.left, y: box.top, width: box.width, height: box.height }).catch(() => undefined);
+  // Compact cards layer Pin/Favorite above the preview. The native drag
+  // window must leave those actual HTML buttons reachable.
+  const topLine = element.classList.contains("card-visual")
+    ? element.closest(".snip-card")?.querySelector(".card-topline")?.getBoundingClientRect()
+    : undefined;
+  const top = Math.max(box.top, topLine?.bottom ?? box.top);
+  const height = box.bottom - top;
+  if (box.width < 8 || height < 8) return;
+  const actualSurface = new URLSearchParams(location.search).get("surface") === "island" ? "island" : surface;
+  void request("/v1/drag-handle", { surface: actualSurface, id, x: box.left, y: top, width: box.width, height }).catch(() => undefined);
 }
 export function hideDragHandle(): void {
   void request("/v1/drag-handle/hide", {}).catch(() => undefined);
 }
-export async function hideWindow(): Promise<void> { await request("/v1/hide", {}); }
+export async function hideWindow(): Promise<void> { if (new URLSearchParams(location.search).get("surface") === "island") { await islandAction("close"); return; } await request("/v1/hide", {}); }
 export async function openDashboard(): Promise<void> { await request("/v1/open-dashboard", {}); }
-export async function openConversion(id: string): Promise<void> { await request(`/v1/open-conversion/${encodeURIComponent(id)}`, {}); }
+export async function openConversion(id: string): Promise<void> { await request(`/v1/open-conversion/${encodeURIComponent(id)}?surface=${new URLSearchParams(location.search).get("surface") ?? "shelf"}`, {}); }
 export async function openShelf(): Promise<void> { await request("/v1/open-shelf", {}); }
 export async function dockAction(action: "drag-start" | "drag-move" | "drag-end" | "top" | "bottom"): Promise<void> { await request(`/v1/dock/${action}`, {}); }
 export async function dashboardAction(action: "drag" | "minimize" | "maximize" | "close"): Promise<void> { await request(`/v1/dashboard/${action}`, {}); }
-export async function conversionAction(action: "drag" | "minimize" | "close"): Promise<void> { await request(`/v1/conversion/${action}`, {}); }
+export async function conversionAction(action: "drag" | "minimize" | "close"): Promise<void> { if (new URLSearchParams(location.search).get("surface") === "island") { if (action === "close") await islandAction("compact"); return; } await request(`/v1/conversion/${action}`, {}); }
+
+export async function islandAction(action: "ready" | "open" | "close" | "preview" | "compact" | "motion-off" | "motion-on"): Promise<void> {
+  if (isNative) await request(`/v1/island/${action}`, {});
+}

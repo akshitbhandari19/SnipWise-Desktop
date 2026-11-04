@@ -35,14 +35,13 @@ func (a *Adapter) Watch(ctx context.Context) <-chan platform.ClipboardData {
 		defer close(out)
 		events := sysclip.Watch(ctx, sysclip.FmtText, sysclip.FmtImage)
 		sequence, hasSequence := clipboardSequence()
-		var lastPolledSeq uint32
-		var lastPolledFormat sysclip.Format
+		var delivered clipboardDelivery
 		// A listener can receive WM_CLIPBOARDUPDATE while another process still
 		// owns the clipboard. The library drops that failed read; retry the same
 		// sequence until it is readable. This also recovers a missed listener event.
 		ticker := time.NewTicker(250 * time.Millisecond)
 		defer ticker.Stop()
-		emit := func(data sysclip.Data) bool {
+		emit := func(data sysclip.Data, sequence uint32, sequenceKnown bool) bool {
 			// Sensitive is checked before touching or hashing Bytes. Keep the
 			// flag on the event so the capture pipeline has its own guard too.
 			sensitive, err := sysclip.Sensitive(ctx)
@@ -54,6 +53,9 @@ func (a *Adapter) Watch(ctx context.Context) <-chan platform.ClipboardData {
 				return ctx.Err() == nil
 			}
 			hash := sha256.Sum256(data.Bytes)
+			if delivered.duplicate(sequence, sequenceKnown, data.Format, hash) {
+				return true
+			}
 			a.mu.Lock()
 			currentSeq, _ := clipboardSequence()
 			self := a.ownActive && a.ownHash == hash && (a.ownSeq == 0 || currentSeq == 0 || a.ownSeq == currentSeq)
@@ -64,6 +66,7 @@ func (a *Adapter) Watch(ctx context.Context) <-chan platform.ClipboardData {
 			event := platform.ClipboardData{MIME: data.Format.MIME(), Bytes: append([]byte(nil), data.Bytes...), SelfWrite: self}
 			select {
 			case out <- event:
+				delivered = clipboardDelivery{sequence: sequence, known: sequenceKnown, format: data.Format, hash: hash}
 			case <-ctx.Done():
 				return false
 			}
@@ -82,11 +85,8 @@ func (a *Adapter) Watch(ctx context.Context) <-chan platform.ClipboardData {
 					continue
 				}
 				current, currentOK := clipboardSequence()
-				if currentOK && current == lastPolledSeq &&
-					(lastPolledFormat == sysclip.FmtImage || data.Format == lastPolledFormat) {
-					continue // The retry path already delivered this same change.
-				}
-				if !emit(data) {
+
+				if !emit(data, current, currentOK) {
 					return
 				}
 				if currentOK {
@@ -106,8 +106,7 @@ func (a *Adapter) Watch(ctx context.Context) <-chan platform.ClipboardData {
 				} // Never inspect bytes on an uncertain guard.
 				if sensitive {
 					sequence = current
-					lastPolledSeq, lastPolledFormat = current, sysclip.FmtImage
-					if !emit(sysclip.Data{Sensitive: true}) {
+					if !emit(sysclip.Data{Sensitive: true}, current, true) {
 						return
 					}
 					continue
@@ -116,8 +115,7 @@ func (a *Adapter) Watch(ctx context.Context) <-chan platform.ClipboardData {
 				image, imageErr := sysclip.Read(ctx, sysclip.FmtImage)
 				if imageErr == nil {
 					sequence = current
-					lastPolledSeq, lastPolledFormat = current, sysclip.FmtImage
-					if !emit(sysclip.Data{Format: sysclip.FmtImage, Bytes: image}) {
+					if !emit(sysclip.Data{Format: sysclip.FmtImage, Bytes: image}, current, true) {
 						return
 					}
 					continue
@@ -125,8 +123,7 @@ func (a *Adapter) Watch(ctx context.Context) <-chan platform.ClipboardData {
 				text, textErr := sysclip.Read(ctx, sysclip.FmtText)
 				if textErr == nil {
 					sequence = current
-					lastPolledSeq, lastPolledFormat = current, sysclip.FmtText
-					if !emit(sysclip.Data{Format: sysclip.FmtText, Bytes: text}) {
+					if !emit(sysclip.Data{Format: sysclip.FmtText, Bytes: text}, current, true) {
 						return
 					}
 					continue
@@ -191,3 +188,24 @@ func (a *Adapter) write(ctx context.Context, format sysclip.Format, bytes []byte
 }
 
 var _ platform.Clipboard = (*Adapter)(nil)
+
+// Listener delivery and contention recovery can observe the same OS change.
+// Compare content as well as sequence: library events are queued without their
+// original sequence, so a different queued text must never be mistaken for a
+// repeat. Sensitive events always bypass this helper and cancel pending capture.
+type clipboardDelivery struct {
+	sequence uint32
+	known    bool
+	format   sysclip.Format
+	hash     [32]byte
+}
+
+func (d clipboardDelivery) duplicate(sequence uint32, known bool, format sysclip.Format, hash [32]byte) bool {
+	if !known || !d.known || sequence != d.sequence {
+		return false
+	}
+	if d.format == sysclip.FmtImage && format == sysclip.FmtText {
+		return true
+	}
+	return format == d.format && hash == d.hash
+}

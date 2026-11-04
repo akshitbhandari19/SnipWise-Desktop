@@ -28,7 +28,7 @@ func (s *Server) dragHandle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid drag handle", http.StatusBadRequest)
 		return
 	}
-	if body.Surface != "shelf" && body.Surface != "dashboard" {
+	if body.Surface != "shelf" && body.Surface != "dashboard" && body.Surface != "island" {
 		http.Error(w, "invalid drag surface", http.StatusBadRequest)
 		return
 	}

@@ -10,8 +10,8 @@ import (
 
 // SetWindowVisible records the native host's current window state. Call it
 // after a successful Show or Hide, including focus-loss hiding of the popup.
-// Dashboard and popup are tracked separately so neither produces a redundant
-// OS notification while the user can already see the new snip.
+// Dashboard and island visibility are tracked independently. Copy feedback is
+// routed separately: Pal speaks when visible, otherwise one centered notice.
 func (a *App) SetWindowVisible(kind platform.WindowKind, visible bool) {
 	a.mu.Lock()
 	a.windowsVisible[kind] = visible
@@ -65,7 +65,6 @@ type Companion interface {
 func (a *App) notifySafeCopy(title, body string) {
 	a.mu.Lock()
 	enabled := a.copyToastsEnabled
-	hidden := !a.windowsVisible[platform.WindowPopup] && !a.windowsVisible[platform.WindowMain]
 	tray := a.tray
 	a.mu.Unlock()
 
@@ -73,9 +72,6 @@ func (a *App) notifySafeCopy(title, body string) {
 		return
 	}
 	if companion, ok := tray.(Companion); ok && companion.Say(title, body) {
-		return
-	}
-	if !hidden {
 		return
 	}
 	if err := tray.Notify(title, body); err != nil && !errors.Is(err, platform.ErrUnsupported) {

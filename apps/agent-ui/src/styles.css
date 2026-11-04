@@ -2376,10 +2376,12 @@ body {
 .folder-dialog .inline-alias-input input,
 .folder-dialog .inline-alias-input input:focus { min-width: 0; flex: 1; padding-left: 0; border: 0; background: transparent; outline: 0; box-shadow: none; }
 .inline-hint { margin: 12px 0 0; color: var(--ink-muted); font-size: 12px; }
-.inline-dialog { box-sizing: border-box; width: min(100%, 500px); min-width: 0; max-height: min(calc(100dvh - 24px), 760px); overflow-x: hidden; overflow-y: auto; }
+.folder-dialog.inline-dialog { width: min(100%, 500px); min-width: 0; max-height: min(calc(100dvh - 40px), 760px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
 .inline-dialog form, .inline-clip-order, .inline-picker { min-width: 0; }
-.inline-clip-order { display: grid; gap: 7px; margin: 16px 0; }
-.inline-clip-row { display: flex; align-items: center; gap: 9px; min-height: 45px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-soft); }
+.inline-dialog .folder-dialog-actions { flex-wrap: wrap; }
+.inline-dialog .folder-dialog-actions button { max-width: 100%; }
+.inline-clip-order { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; margin: 16px 0; }
+.inline-clip-row { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; min-height: 45px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-soft); }
 .inline-clip-number { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 6px; background: var(--surface-hover); color: var(--ink-muted); font-size: 11px; }
 .inline-clip-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .inline-clip-name small { display: block; margin-top: 2px; color: var(--ink-muted); font-size: 10px; }
@@ -2409,12 +2411,12 @@ body {
 .inline-picker { min-width: 0; }
 .inline-picker-trigger { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 40px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface-soft); color: var(--ink); text-align: left; font-size: 12px; font-weight: 600; }
 .inline-picker-trigger:hover { border-color: var(--ink-muted); background: var(--surface-hover); }
-.inline-picker-trigger span { flex: 1; }
+.inline-picker-trigger span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inline-picker-trigger .is-open { transform: rotate(180deg); }
-.inline-picker-panel { margin-top: 7px; padding: 9px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface); box-shadow: 0 12px 28px -20px rgba(8, 17, 25, .32); }
+.inline-picker-panel { min-width: 0; max-width: 100%; margin-top: 7px; padding: 9px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface); box-shadow: 0 12px 28px -20px rgba(8, 17, 25, .32); }
 .inline-picker-search { display: flex !important; align-items: center; gap: 8px; margin: 0 0 9px !important; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); color: var(--ink-muted); }
 .folder-dialog .inline-picker-search input, .folder-dialog .inline-picker-search input:focus, .inline-picker-search input { width: 100%; height: 35px; min-width: 0; padding: 0; border: 0; background: transparent; outline: 0; box-shadow: none; color: var(--ink); font-size: 12px; }
-.inline-picker-results { display: grid; gap: 5px; min-width: 0; }
+.inline-picker-results { display: grid; align-content: start; gap: 5px; min-width: 0; max-height: min(210px, 28dvh); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
 .inline-picker-more { margin: 3px 4px 0 !important; color: var(--ink-muted); font-size: 11px !important; }
 .inline-picker-option { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; min-height: 58px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-soft); color: var(--ink); text-align: left; }
 .inline-picker-option:hover, .inline-picker-option:focus-visible { border-color: var(--line-strong); background: var(--surface-hover); }
@@ -3563,6 +3565,8 @@ body {
   display: grid;
   place-items: center;
   padding: 20px;
+  overflow-x: hidden;
+  overflow-y: auto;
   background: rgba(13, 10, 19, .55);
   backdrop-filter: blur(4px);
 }
@@ -4548,3 +4552,83 @@ body {
 .shelf-icon:hover,
 .shelf-icon.is-active { background: transparent; box-shadow: none; }
 .folder-browser .folder-browser-enter:hover { color: var(--ink); }
+.update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 8px 24px 18px;
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface-soft);
+}
+
+.update-banner strong { color: var(--ink); font-size: 14px; }
+.update-banner p { margin: 3px 0 0; color: var(--ink-muted); font-size: 12px; }
+.update-banner-actions { display: flex; flex: none; gap: 8px; }
+.update-banner-actions button { min-height: 36px; }
+
+@media (max-width: 920px) {
+  .update-banner { align-items: flex-start; flex-direction: column; }
+}
+
+/* Nearby transfers stay bounded within the desktop viewport. */
+.folder-dialog.nearby-dialog { width: min(100%, 480px); max-height: calc(100dvh - 40px); min-width: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+.nearby-tabs { display: flex; gap: 6px; margin-bottom: 20px; }
+.nearby-tabs button { flex: 1; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); color: var(--ink-secondary); }
+.nearby-tabs button[aria-pressed="true"] { background: var(--surface-hover); border-color: var(--line-strong); color: var(--ink); }
+.nearby-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.nearby-fields label { margin: 6px 0 0; }
+.nearby-fields select { min-width: 0; }
+.nearby-fields > button { justify-content: center; }
+.nearby-dialog .nearby-note { margin: 0; color: var(--ink-muted); font-size: 12px; line-height: 1.5; }
+.nearby-address { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 16px 0; padding: 12px; border: 1px solid var(--line); border-radius: 9px; }
+.nearby-address span { min-width: 0; font-size: 12px; color: var(--ink-muted); }
+.nearby-address strong { display: block; margin-top: 4px; color: var(--ink); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.nearby-peer { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-soft); color: var(--ink); text-align: left; }
+.nearby-peer.is-selected { border-color: var(--focus); }
+.nearby-peer span { flex: 1; min-width: 0; }
+.nearby-peer small { display: block; margin-top: 4px; color: var(--ink-muted); }
+.nearby-verification { margin: 16px 0; padding: 16px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface-soft); text-align: center; }
+.nearby-verification > span { font-size: 12px; color: var(--ink-secondary); }
+.nearby-verification > strong { display: block; margin: 12px 0; font-size: 32px; letter-spacing: .06em; font-variant-numeric: tabular-nums; }
+.nearby-verification .folder-dialog-actions { flex-wrap: wrap; justify-content: center; }
+.nearby-result { margin: 14px 0; font-size: 13px; color: var(--ink-secondary); }
+.nearby-dialog .nearby-error { margin: 12px 0; color: var(--type-color); overflow-wrap: anywhere; font-size: 12px; }
+.nearby-dialog .nearby-footer { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
+
+/* The drag affordance belongs to the card, so native hit-test handoffs cannot
+   flash it on/off. It never receives pointer events or animates. */
+.card-visual { position: relative; }
+.snip-card .card-visual > .card-drag-cue {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  max-height: 24px;
+  padding: 0;
+  border: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #18a865;
+  color: #fff;
+  pointer-events: none;
+  animation: none;
+  transition: none;
+  z-index: 1;
+}
+.snip-card-compact .card-action-cluster { opacity: 1; }
+.update-install-button { white-space: nowrap; flex-shrink: 0; }
+.shelf-cards .snip-card-compact .card-visual { position: relative; }
+.snip-card .card-visual > .card-drag-cue { min-height: 24px; max-height: 24px; }
+.shelf-cards .snip-card-compact .card-action-cluster { display: flex; opacity: 1; }
+/* A native preview takes hover ownership, so translating the HTML card on
+   hover would move the hit area back and forth beneath that window. */
+.snip-card:has(.card-drag-cue):hover { transform: none; }
+@media (max-width: 600px) {
+  .shelf-bottom .update-install-label { display: none; }
+}

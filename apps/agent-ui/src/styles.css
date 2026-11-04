@@ -4622,13 +4622,45 @@ body {
   z-index: 1;
 }
 .snip-card-compact .card-action-cluster { opacity: 1; }
-.update-install-button { white-space: nowrap; flex-shrink: 0; }
+.card-icon-button.card-favorite-button.is-active,
+.snip-card-compact .card-icon-button.card-favorite-button.is-active {
+  background: transparent;
+  color: #e5484d;
+}
+.card-icon-button.card-favorite-button.is-active:hover,
+.snip-card-compact .card-icon-button.card-favorite-button.is-active:hover {
+  background: color-mix(in srgb, #e5484d 12%, transparent);
+  color: #e5484d;
+}
+[data-theme="dark"] .card-icon-button.card-pin-button.is-active,
+[data-theme="dark"] .snip-card-compact .card-icon-button.card-pin-button.is-active {
+  background: transparent;
+  color: #fff;
+}
+[data-theme="light"] .card-icon-button.card-pin-button.is-active,
+[data-theme="light"] .snip-card-compact .card-icon-button.card-pin-button.is-active {
+  background: transparent;
+  color: #111;
+}
+.update-available-button {
+  position: relative;
+  color: #e25b3f;
+}
+.update-available-button::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #e5484d;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.update-available-button:disabled::after { opacity: .55; }
 .shelf-cards .snip-card-compact .card-visual { position: relative; }
 .snip-card .card-visual > .card-drag-cue { min-height: 24px; max-height: 24px; }
 .shelf-cards .snip-card-compact .card-action-cluster { display: flex; opacity: 1; }
 /* A native preview takes hover ownership, so translating the HTML card on
    hover would move the hit area back and forth beneath that window. */
 .snip-card:has(.card-drag-cue):hover { transform: none; }
-@media (max-width: 600px) {
-  .shelf-bottom .update-install-label { display: none; }
-}

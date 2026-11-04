@@ -5,8 +5,8 @@
 > we are deliberately not building, and why every load-bearing decision was made.
 > If a decision here has a stated rationale, do not "improve" it without reading the rationale.
 
-- **Status:** pre-launch · first public-draft candidate **0.3.2** is built for owner testing. It includes local guarded capture, Dashboard, the original full-feature Quick dock inside the animated island, conversion/organization/drag-out, pixel pal, and default-on inline shortcuts for new installations. Account/Drive UI and Nearby sharing are excluded. The Windows installer is unsigned by owner approval; its Ed25519 update manifest is signed and verified. Push-to-main publication is prepared but still needs repository secrets and the enable variable after owner testing. Physical Windows install, drag, inline-editor, and live upgrade checks remain release gates.
-- **Last updated:** 2026-11-03 (row 55)
+- **Status:** pre-launch · public Windows beta **0.3.6** is live with automatic signed-manifest updates from the separate public download repository. It includes local guarded capture, Dashboard, the full-feature Quick dock inside the animated island, conversion/organization/drag-out, pixel pal, and default-on inline shortcuts for new installations. Account/Drive UI and Nearby sharing remain excluded. The installer is unsigned by owner approval; its Ed25519 update manifest is signed and verified. Every enabled push to `main` runs quality, installer, smoke-install, and publication gates. Physical Windows drag, inline-editor, and live-upgrade checks remain owner release gates.
+- **Last updated:** 2026-11-04 (row 56)
 - **Owner:** Snipwise
 - **License:** MIT
 
